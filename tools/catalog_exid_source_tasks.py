@@ -90,6 +90,7 @@ BATCH_QUOTAS = {
     "exit": 1,
     "lane_change_interaction": 2,
 }
+_PHASE_ROWS_CACHE = {}
 
 
 class BudgetStop(RuntimeError):
@@ -424,9 +425,15 @@ def lane_measure(point, heading_deg, lane):
 
 
 def phase_rows(track_rows, first, last):
-    by_frame = {int(row["frame"]): row for row in track_rows}
-    if len(by_frame) != len(track_rows):
-        return None
+    cache_key = id(track_rows)
+    cache_entry = _PHASE_ROWS_CACHE.get(cache_key)
+    if cache_entry is None or cache_entry[0] is not track_rows:
+        by_frame = {int(row["frame"]): row for row in track_rows}
+        if len(by_frame) != len(track_rows):
+            return None
+        _PHASE_ROWS_CACHE[cache_key] = (track_rows, by_frame)
+    else:
+        by_frame = cache_entry[1]
     if any(frame not in by_frame for frame in range(first, last + 1)):
         return None
     return [by_frame[frame] for frame in range(first, last + 1)]
@@ -682,6 +689,28 @@ def local_context_at_phase(ego_id, ego_rows, all_tracks, all_meta):
     return sorted(track_id for track_id, frames in simultaneous.items() if len(frames) >= 5)
 
 
+def source_context_window(context_helper, context_row, helper_tracks, helper_meta,
+                          frame_to_tracks, first_frame, last_frame, named_track_ids=()):
+    """Call the accepted context helper on exact active source-window slices.
+
+    Only actors with a raw row inside the helper's inclusive crop can be
+    returned by the helper. Slicing their arrays first preserves the helper's
+    row set and masks while avoiding a full-recording scan for every ego.
+    """
+    active_ids = set(map(int, named_track_ids))
+    for frame in range(int(first_frame), int(last_frame) + 1):
+        active_ids.update(frame_to_tracks.get(frame, ()))
+    window_tracks = {}
+    for track_id in sorted(active_ids):
+        raw_track = helper_tracks.get(track_id)
+        if raw_track is None:
+            continue
+        rows = raw_track[(raw_track[:, 0] >= first_frame) & (raw_track[:, 0] <= last_frame)]
+        if len(rows):
+            window_tracks[track_id] = rows
+    return context_helper(context_row, window_tracks, helper_meta)
+
+
 def target_lane_witness(event, family, ego_rows, all_tracks, all_meta, map_obj):
     destination = event["to_lane"]
     acceptable_lanes = {destination, *map_obj["successors"].get(destination, ())}
@@ -822,7 +851,7 @@ def family_phase_options(ego_id, ego_rows, tracks, meta, map_obj):
 
 
 def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, recording_meta,
-                   inventory_row, context_helper, context_inputs):
+                   inventory_row, context_helper, context_inputs, context_caches):
     family = phase["family"]
     first = int(phase["first_frame"])
     last = first + WINDOW_FRAMES
@@ -913,8 +942,13 @@ def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, reco
     # selected source parser's arrays preserve frame,x,y,heading,vx,vy columns.
     context_row = {"recording": int(recording), "location": int(recording_meta["locationId"]),
                    "ego_track_id": int(ego_id), "first_frame": first, "last_frame": last}
-    helper_tracks, helper_meta = context_inputs
-    context_rows = context_helper(context_row, helper_tracks, helper_meta)
+    helper_tracks, helper_meta, frame_to_tracks = context_inputs
+    context_key = int(first)
+    if context_key not in context_caches["source_context_rows"]:
+        context_caches["source_context_rows"][context_key] = source_context_window(
+            context_helper, context_row, helper_tracks, helper_meta, frame_to_tracks,
+            first, last, set(designated) | set(local_ids))
+    context_rows = context_caches["source_context_rows"][context_key]
     full_context_ids = full_source_context_ids(
         context_rows, designated_track_ids=designated, stricter_track_ids=local_ids)
     context_hashes = []
@@ -924,6 +958,12 @@ def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, reco
     for context in context_rows:
         track_id = int(context["track_id"])
         if not context["moving"] and track_id not in designated and track_id not in local_ids:
+            continue
+        cache_key = (int(first), track_id)
+        cached_actor = context_caches["actor_window"].get(cache_key)
+        if cached_actor is not None:
+            context_hashes.append(dict(cached_actor))
+            context_seen.add(track_id)
             continue
         context_track_rows = [row for row in tracks.get(track_id, ()) if first <= int(row["frame"]) <= last]
         context_info = {key: value for key, value in context.items()}
@@ -939,9 +979,15 @@ def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, reco
             context_info["interpolation_status"] = f"error:{type(error).__name__}:{error}"
             context_info["interpolation_mask"] = [0] * OUTPUT_SAMPLES
         context_info["interpolation_mask_sha256"] = source_mask_sha256(context_info["interpolation_mask"])
+        context_caches["actor_window"][cache_key] = dict(context_info)
         context_hashes.append(context_info)
         context_seen.add(track_id)
     for track_id in sorted((set(designated) | set(local_ids)) - context_seen):
+        cache_key = (int(first), track_id)
+        cached_actor = context_caches["actor_window"].get(cache_key)
+        if cached_actor is not None:
+            context_hashes.append(dict(cached_actor))
+            continue
         actor_rows = [row for row in tracks.get(track_id, ()) if first <= int(row["frame"]) <= last]
         actor_meta = meta.get(track_id, {})
         try:
@@ -951,7 +997,7 @@ def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, reco
         except (ValueError, KeyError, TypeError, OverflowError) as error:
             actor_mask = [0] * OUTPUT_SAMPLES
             actor_status = f"error:{type(error).__name__}:{error}"
-        context_hashes.append({
+        context_info = {
             "track_id": track_id, "class": actor_meta.get("class"),
             "moving": False, "named_actor_without_full_context_helper_row": True,
             "raw_rows_in_window": len(actor_rows), "raw_window_rows_sha256": canonical_sha256([
@@ -959,7 +1005,9 @@ def make_candidate(ego_id, phase, source, map_obj, tracks, meta, recording, reco
             "interpolation_status": actor_status,
             "interpolation_mask": [int(value) for value in actor_mask],
             "interpolation_mask_sha256": source_mask_sha256(actor_mask),
-        })
+        }
+        context_caches["actor_window"][cache_key] = dict(context_info)
+        context_hashes.append(context_info)
     designated_set = set(designated)
     if family in {"entry_merge", "lane_change_interaction"} and not designated_set.intersection(full_context_ids):
         # Stationary or locally screened named actors are explicitly unioned in
@@ -1095,6 +1143,7 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
                       output_root: Path, output_rel: Path, context_helper, budget_state: dict,
                       resource_budget: dict, preflight_row: dict) -> dict:
     recording = int(recording_row["recording"])
+    _PHASE_ROWS_CACHE.clear()
     tracks_path = Path(recording_row["tracks_csv_path"])
     tracks_meta_path = Path(recording_row["tracks_meta_csv_path"])
     recording_meta_path = Path(recording_row["recording_meta_path"])
@@ -1292,7 +1341,12 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
     helper_meta = {
         int(track_id): dict(row, **{"class": class_to_mapped.get(row.get("class"))})
         for track_id, row in meta.items() if class_to_mapped.get(row.get("class")) is not None}
-    context_inputs = (helper_tracks, helper_meta)
+    frame_to_tracks = defaultdict(set)
+    for track_id, actor_rows in tracks.items():
+        for row in actor_rows:
+            frame_to_tracks[int(row["frame"])].add(int(track_id))
+    context_inputs = (helper_tracks, helper_meta, frame_to_tracks)
+    context_caches = {"source_context_rows": {}, "actor_window": {}}
     for ego_id in sorted(tracks):
         ego_meta = meta.get(int(ego_id))
         if not ego_meta or class_to_mapped.get(ego_meta.get("class")) is None:
@@ -1306,7 +1360,8 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
             continue
         candidate, candidate_evidence = make_candidate(
             int(ego_id), chosen, source, map_obj, tracks, meta, recording,
-            loaded_recording_meta, recording_row, context_helper, context_inputs)
+            loaded_recording_meta, recording_row, context_helper, context_inputs,
+            context_caches)
         candidate.update({
             "tracks_csv_path": str(tracks_path), "tracks_csv_sha256": track_source["sha256"],
             "tracks_meta_csv_path": str(tracks_meta_path),
@@ -1339,9 +1394,11 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
         "ego_tracks_without_candidate_phase_counts": dict(sorted(no_phase_counts.items())),
         "source_map_semantic_support": map_report["unsupported_ramp_semantics"],
     }
-    return {"recording_census": recording_census, "candidate_rows": candidate_rows,
-            "excluded_rows": excluded_rows, "phase_opportunity_counts": dict(phase_counts),
-            "map_preflight": map_report}
+    result = {"recording_census": recording_census, "candidate_rows": candidate_rows,
+              "excluded_rows": excluded_rows, "phase_opportunity_counts": dict(phase_counts),
+              "map_preflight": map_report}
+    _PHASE_ROWS_CACHE.clear()
+    return result
 
 
 def identity_fields(candidate: dict) -> dict:
@@ -1353,9 +1410,12 @@ def identity_fields(candidate: dict) -> dict:
 
 def selection_input(candidate: dict) -> dict:
     keys = ("dataset", "version", "site", "recording", "ego_track_id", "family",
-            "first_frame", "last_frame", "full_source_context_track_ids",
+            "first_frame", "last_frame",
             "selection_score", "raw_window_sha256", "identity_sha256")
-    return {key: candidate[key] for key in keys}
+    result = {key: candidate[key] for key in keys}
+    result["full_source_context_track_ids"] = list(
+        candidate["full_source_moving_context_track_ids"])
+    return result
 
 
 def manifest_candidate_row(candidate: dict, status: str, *, batch=None,
@@ -1431,10 +1491,10 @@ def run_catalog(args) -> int:
     start_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     protocol = json.loads(args.protocol.read_text())
     protocol_sha = sha256(args.protocol)
-    expected_protocol_sha = "710a240f82a1d30bd99a859d34029c10953e0998829d157694a1a670dd71f345"
+    expected_protocol_sha = "1813ad12ae912fae492cb93dec6978506bf074e43cd11dbeb93f6ffa6afbab66"
     if protocol_sha != expected_protocol_sha:
         raise SystemExit(f"frozen W5a protocol SHA changed: {protocol_sha}")
-    if protocol["schema"] != "geotransfer-gap-w5a-exid-source-discovery-v2":
+    if protocol["schema"] != "geotransfer-gap-w5a-exid-source-discovery-v3":
         raise SystemExit("unsupported W5a protocol schema")
     output_rel = out.relative_to(MAIN_REPO)
     if output_rel.as_posix() != protocol["hashes_and_outputs"]["output_root"]:
@@ -1456,6 +1516,12 @@ def run_catalog(args) -> int:
     input_bindings = source_file_bindings(source_root, args.protocol)
     input_bindings["selected_row_count_preflight"] = {
         "path": str(row_preflight_path), "sha256": row_preflight_binding["sha256"]}
+    v2_checkpoint = MAIN_REPO / protocol["prior_v2_interrupted_attempt"]["checkpoint_path"]
+    if sha256(v2_checkpoint) != protocol["prior_v2_interrupted_attempt"]["checkpoint_sha256"]:
+        raise SystemExit("preserved v2 interruption checkpoint hash mismatch")
+    input_bindings["prior_v2_interrupted_checkpoint"] = {
+        "path": str(v2_checkpoint),
+        "sha256": protocol["prior_v2_interrupted_attempt"]["checkpoint_sha256"]}
     # Recheck protocol and all accepted, immutable W4 inputs immediately before
     # selected source rows are scanned.
     if sha256(args.protocol) != protocol_sha:
@@ -1495,6 +1561,10 @@ def run_catalog(args) -> int:
     processed = []
     scan_stop = None
     for selected_index, row in enumerate(selected, 1):
+        row_count = preflight_by_recording[(int(row["site"]), int(row["recording"]))]["logical_csv_records"]
+        print(f"W5A_V3_START selected={selected_index}/{len(selected)} site={row['site']} "
+              f"recording={row['recording']} rows={row_count}", file=sys.stderr, flush=True)
+        recording_started = time.monotonic()
         try:
             result = process_recording(
                 source, row, selected_index, out, output_rel, context_helper, budget_state,
@@ -1503,8 +1573,16 @@ def run_catalog(args) -> int:
             scan_stop = {"reason": str(stop), "recording": stop.recording,
                          "detail": stop.evidence,
                          "completed_selected_recordings": len(processed)}
+            print(f"W5A_V3_STOP recording={stop.recording} reason={stop}",
+                  file=sys.stderr, flush=True)
             break
+        elapsed = time.monotonic() - recording_started
+        result["recording_census"]["processing_elapsed_seconds"] = round(elapsed, 3)
         processed.append(result)
+        print(f"W5A_V3_DONE selected={selected_index}/{len(selected)} site={row['site']} "
+              f"recording={row['recording']} elapsed_seconds={elapsed:.3f} "
+              f"candidate_rows={len(result['candidate_rows']) + len(result['excluded_rows'])}",
+              file=sys.stderr, flush=True)
         if result["map_preflight"] is not None:
             filename = f"site{int(row['site'])}_recording{int(row['recording']):02d}.json"
             write_json(out / "site_map_preflight" / filename, result["map_preflight"])
@@ -1513,12 +1591,16 @@ def run_catalog(args) -> int:
     flat_excluded = [record for result in processed for record in result["excluded_rows"]]
     source_candidates = [record["candidate"] for record in flat_candidates]
     selected_rows = [selection_input(candidate) for candidate in source_candidates]
+    print(f"W5A_V3_SELECT eligible_candidates={len(selected_rows)} "
+          f"excluded_candidates={len(flat_excluded)}", file=sys.stderr, flush=True)
     selection_result = select_batched_cohort(
         selected_rows, batch_quotas=BATCH_QUOTAS, quota_order=FAMILY_ORDER,
         fallback_order=FALLBACK_ORDER, max_per_site=4, max_per_recording=2,
         minimum_gap_frames=250, batch_names=("B1", "B2"))
     if not selection_result["independence_pass"]:
         raise RuntimeError("shared selector returned a conflicting primary cohort")
+    print(f"W5A_V3_SELECTED primaries={len(selection_result['primaries'])} "
+          f"reserves={len(selection_result['reserves'])}", file=sys.stderr, flush=True)
     candidate_by_id = {candidate["identity_sha256"]: candidate for candidate in source_candidates}
     excluded_by_id = {record["candidate"]["identity_sha256"]: record for record in flat_excluded}
     selected_by_id = {row["identity_sha256"]: row for row in selection_result["primaries"]}
@@ -1704,6 +1786,7 @@ def run_catalog(args) -> int:
                                  "pass": selection_result["independence_pass"]},
         "technical_status": "not_run_source_only",
         "prior_v1_failure_preservation": protocol["prior_v1_failure_preservation"],
+        "prior_v2_interrupted_attempt": protocol["prior_v2_interrupted_attempt"],
         "selected_row_count_preflight": {
             "path": row_preflight_binding["path"], "sha256": row_preflight_binding["sha256"],
             "selected_count": len(selected),
@@ -1760,6 +1843,7 @@ def run_catalog(args) -> int:
             "max_rows_per_recording": row_preflight["summary"]["max_track_csv_logical_rows"],
             "available_ram_bytes_before": row_preflight["available_ram_bytes_before"]},
         "prior_v1_failure_preservation": protocol["prior_v1_failure_preservation"],
+        "prior_v2_interrupted_attempt": protocol["prior_v2_interrupted_attempt"],
         "output_sha256": output_hashes,
         "no_conversion_native_or_model_execution": True,
         "no_outcome_reselection": True,

@@ -131,3 +131,103 @@ def test_v2_resource_preregistration_preserves_all_source_selection_criteria():
     assert v2["resource_budget"]["max_track_rows_per_recording"] == 1_250_000
     assert v2["resource_budget"]["max_track_rows_total"] == 9_000_000
     assert v2["resource_budget"]["minimum_available_ram_bytes_before_candidate_parsing"] == 20 * 1024**3
+
+
+def test_candidate_flows_through_selector_and_manifest_with_full_context_alias(tmp_path):
+    class FakeLevelX:
+        def interpolate_actor(self, config, frames, track_id, rows, meta):
+            assert meta["class"] == "car"
+            return {"valid": [1] * DISCOVERY.OUTPUT_SAMPLES,
+                    "position": [{"x": 4 + index * .1, "y": 0.0}
+                                 for index in range(DISCOVERY.OUTPUT_SAMPLES)],
+                    "heading": [0.0] * DISCOVERY.OUTPUT_SAMPLES}
+
+    source_rows = [
+        {"frame": str(frame), "xCenter": f"{frame * .04}", "yCenter": "0",
+         "heading": "0", "xVelocity": "1", "yVelocity": "0",
+         "laneletId": "10", "leadId": "-1", "leadDHW": "-1", "laneChange": "0"}
+        for frame in range(100, 326)
+    ]
+    meta = {7: {"class": "car", "length": "4.5", "width": "1.8"}}
+    map_obj = {
+        "lanes": {10: {"coords": [(0.0, 0.0), (30.0, 0.0)], "width": 4.0}},
+        "successors": {10: []}, "lateral_edges": [], "ramp_kinds": {},
+        "relation_tags": {10: {"subtype": "highway"}},
+        "lanelet_path": "/source/site.osm", "opendrive_path": "/source/site.xodr",
+        "report": {"map_registration": {"opendrive_offset_delta_m": 0.0}},
+    }
+    phase = {"family": "uncontested_control", "first_frame": 100,
+             "event_frame": None, "rows": source_rows,
+             "evidence_fraction": 1.0, "event_strength": 0.0}
+    helper_tracks = {7: DISCOVERY.np.asarray([
+        [int(row["frame"]), float(row["xCenter"]), 0.0, 0.0, 1.0, 0.0]
+        for row in source_rows], dtype=float)}
+    frame_to_tracks = {frame: {7} for frame in range(100, 326)}
+    candidate, evidence = DISCOVERY.make_candidate(
+        7, phase, FakeLevelX(), map_obj, {7: source_rows}, meta, 2,
+        {"locationId": "0"}, {}, lambda row, tracks, metadata: [],
+        (helper_tracks, meta, frame_to_tracks),
+        {"source_context_rows": {}, "actor_window": {}})
+    candidate.update({
+        "tracks_csv_path": "/source/tracks.csv", "tracks_csv_sha256": "a" * 64,
+        "tracks_meta_csv_path": "/source/tracksMeta.csv", "tracks_meta_csv_sha256": "b" * 64,
+        "recording_meta_csv_path": "/source/recordingMeta.csv", "recording_meta_csv_sha256": "c" * 64,
+        "lanelet2_map_path": "/source/site.osm", "lanelet2_map_sha256": "d" * 64,
+        "opendrive_map_path": "/source/site.xodr", "opendrive_map_sha256": "e" * 64,
+        "site_map_preflight_path": "runs/v2/site-map.json", "site_map_preflight_sha256": "f" * 64,
+    })
+    selected = DISCOVERY.select_batched_cohort(
+        [DISCOVERY.selection_input(candidate)], batch_quotas={"uncontested_control": 1},
+        quota_order=("uncontested_control",), fallback_order=("uncontested_control",),
+        batch_names=("B1", "B2"))
+    assert selected["primaries"][0]["identity_sha256"] == candidate["identity_sha256"]
+    assert selected["primaries"][0]["full_source_context_track_ids"] == []
+    row = DISCOVERY.manifest_candidate_row(
+        candidate, "source_eligible_primary", batch="B1", selection_rank=1,
+        evidence_path="runs/v2/evidence.json", evidence_sha="1" * 64,
+        protocol_sha="2" * 64, independence_sha="3" * 64)
+    output = tmp_path / "manifest-row.json"
+    DISCOVERY.write_json(output, row)
+    assert json.loads(output.read_text())["candidate_id"] == candidate["identity_sha256"]
+    assert row["source_window_raw_sha256"] == evidence["source_window_raw_sha256"]
+
+
+def test_v3_ram_and_adapter_repairs_preserve_scientific_rules():
+    docs = SCRIPT_PATH.parents[1] / "docs/audits"
+    v1 = json.loads((docs / "w5a_exid_source_expansion_protocol.json").read_text())
+    v3 = json.loads((docs / "w5a_exid_source_expansion_protocol_v3.json").read_text())
+    for key in ("families", "source_task_unit", "map_and_source_preflights",
+                "moving_context_and_independence", "scoring_and_selection"):
+        assert v3[key] == v1[key]
+    assert v3["resource_budget"]["minimum_available_ram_bytes_before_candidate_parsing"] == 8 * 1024**3
+    assert v3["resource_budget"]["max_track_rows_per_recording"] == 1_250_000
+    assert v3["resource_budget"]["max_track_rows_total"] == 9_000_000
+    assert v3["prior_v2_interrupted_attempt"]["exit_code"] == 130
+    assert v3["hashes_and_outputs"]["output_root"].endswith("exid_batch_v3")
+
+
+def test_window_slicing_preserves_the_accepted_helper_row_crop():
+    arrays = {
+        1: DISCOVERY.np.asarray([[frame, float(frame), 0, 0, 1, 0]
+                                 for frame in range(0, 20)], dtype=float),
+        2: DISCOVERY.np.asarray([[frame, 2.0, 0, 0, 0, 0]
+                                 for frame in range(10, 16)], dtype=float),
+        3: DISCOVERY.np.asarray([[0, 0.0, 0, 0, 0, 0]], dtype=float),
+    }
+    frame_to_tracks = {}
+    for track_id, values in arrays.items():
+        for frame in values[:, 0].astype(int):
+            frame_to_tracks.setdefault(int(frame), set()).add(track_id)
+
+    def accepted_helper_crop(identity, tracks, metadata):
+        start, end = identity["first_frame"], identity["last_frame"]
+        return {track_id: array[(array[:, 0] >= start) & (array[:, 0] <= end)].tolist()
+                for track_id, array in tracks.items()
+                if ((array[:, 0] >= start) & (array[:, 0] <= end)).any()}
+
+    identity = {"first_frame": 10, "last_frame": 15}
+    full = accepted_helper_crop(identity, arrays, {})
+    sliced = DISCOVERY.source_context_window(
+        accepted_helper_crop, identity, arrays, {}, frame_to_tracks, 10, 15,
+        named_track_ids=(3,))
+    assert sliced == full
