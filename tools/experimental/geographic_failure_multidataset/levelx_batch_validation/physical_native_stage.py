@@ -46,6 +46,8 @@ RULESET = "w5-levelx-physical-native-rules-v1"
 PHYSICAL_AUDIT_SHA256 = "a66c70f4fe9fa66ba6e4f0bdd29132a04ffdbbeeb8358e0fa07f3fc90e993bd6"
 W4_RUNNER = MAIN_PROJECT / "runs/geographic_failure_multidataset/levelx_native_pilot/scripts/run_source_aligned_continue_v1.py"
 W4_RUNNER_SHA256 = "f1dc541c83504839eeac5d85c59083387b14740c09bc9d42c10aa6d536669e1b"
+EXID_CAPTURE_V2_RUNNER = PROJECT / "tools/experimental/geographic_failure_multidataset/levelx_batch_validation/run_source_aligned_continue_v2.py"
+EXID_CAPTURE_V2_RUNNER_SHA256 = "c8e5dcd4161ff5dc157f959dd6db17b199d2f82a83ef1e9845a08717b4039ecc"
 W4_WORKTREE = MAIN_PROJECT / "runs/geographic_failure_multidataset/worktrees/levelx-native-pilot"
 PYTHON_BIN = MAIN_PROJECT / ".venv/bin/python"
 BEHAVIOR_BENCH = MAIN_PROJECT.parent / "behavior-bench"
@@ -981,6 +983,18 @@ def identity_key(binding_row: dict[str, Any]) -> str:
                      str(identity["ego_source_id"]), str(identity["first_source_frame"])))
 
 
+def select_native_runner(dataset: str, capture: str = "accepted-w4-v1") -> dict[str, Any]:
+    """Keep frozen W4 as default; expose the one-frame capture runner for exiD only."""
+    if capture == "accepted-w4-v1":
+        return {"capture": capture, "path": W4_RUNNER, "sha256": W4_RUNNER_SHA256}
+    if capture == "exid-frame-once-v2":
+        if str(dataset).lower() != "exid":
+            raise StageError("exid-frame-once-v2 is scoped to exiD batches")
+        return {"capture": capture, "path": EXID_CAPTURE_V2_RUNNER,
+                "sha256": EXID_CAPTURE_V2_RUNNER_SHA256}
+    raise StageError(f"unsupported native report capture: {capture}")
+
+
 def assess_native_report(native: dict[str, Any], binding_row: dict[str, Any],
                          scene: dict[str, Any], binding_sha256: str) -> dict[str, Any]:
     expected_id = identity_key(binding_row)
@@ -1234,8 +1248,9 @@ def native_stage(args: argparse.Namespace) -> dict[str, Any]:
     if not current_attempt or current_attempt.get("attempt_status") != "conversion_output_captured":
         raise StageError("candidate lacks a captured conversion attempt")
     physical_path_digest = sha256(physical_path)
-    if sha256(W4_RUNNER) != W4_RUNNER_SHA256:
-        raise StageError("accepted W4 source-aligned runner fingerprint mismatch")
+    runner = select_native_runner(inputs["dataset"], getattr(args, "runner_capture", "accepted-w4-v1"))
+    if sha256(runner["path"]) != runner["sha256"]:
+        raise StageError(f"native source-aligned runner fingerprint mismatch: {runner['capture']}")
     if not PYTHON_BIN.is_file() or not W4_WORKTREE.is_dir():
         raise StageError("pinned W4 Python or source worktree is unavailable")
     if args.output.exists():
@@ -1243,7 +1258,7 @@ def native_stage(args: argparse.Namespace) -> dict[str, Any]:
     args.output.mkdir(parents=True, exist_ok=False)
     identity = identity_key(binding_row)
     runner_output = args.output / "runner_output"
-    command = [str(PYTHON_BIN), str(W4_RUNNER), "--binding", str(inputs["binding_path"]),
+    command = [str(PYTHON_BIN), str(runner["path"]), "--binding", str(inputs["binding_path"]),
                "--identity", identity, "--profile", "continue_goal4", "--output", str(runner_output)]
     env = dict(os.environ)
     env.update({
@@ -1278,6 +1293,7 @@ def native_stage(args: argparse.Namespace) -> dict[str, Any]:
         native_assessment["native_status"] = "native_diagnostic_not_technically_supported"
     receipt = {
         "schema": OUTPUT_SCHEMA, "mode": "one_candidate_w4_source_aligned_native_diagnostic",
+        "runner_capture": runner["capture"],
         "ruleset": RULESET, "candidate_id": args.candidate_id,
         "candidate_rank": stage_row["batch_rank"], "identity": binding_row["identity"],
         "input_receipts": {
@@ -1288,7 +1304,8 @@ def native_stage(args: argparse.Namespace) -> dict[str, Any]:
             "scene_json_sha256": binding_row["files"]["scene_json"]["sha256"],
             "binary_sha256": binding_row["files"]["binary"]["sha256"],
         },
-        "runner": {"path": str(W4_RUNNER), "sha256": W4_RUNNER_SHA256,
+        "runner": {"path": str(runner["path"]), "sha256": runner["sha256"],
+                   "capture": runner["capture"],
                    "command": command, "returncode": process.returncode,
                    "stdout_log": {"path": str(stdout_path), "sha256": sha256(stdout_path)},
                    "stderr_log": {"path": str(stderr_path), "sha256": sha256(stderr_path)},
@@ -1317,6 +1334,8 @@ def main() -> None:
         else:
             sub.add_argument("--physical-receipt", type=Path, required=True)
             sub.add_argument("--candidate-id", required=True)
+            sub.add_argument("--runner-capture", choices=("accepted-w4-v1", "exid-frame-once-v2"),
+                             default="accepted-w4-v1")
             sub.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = physical_stage(args) if args.command == "physical" else native_stage(args)

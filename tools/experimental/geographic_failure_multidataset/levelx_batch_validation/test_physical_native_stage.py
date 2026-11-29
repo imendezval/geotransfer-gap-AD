@@ -167,6 +167,23 @@ class PhysicalReadinessTests(unittest.TestCase):
         self.assertEqual(failed["native_status"], "native_diagnostic_not_technically_supported")
         self.assertIn("observed_ego_collision_or_offroad", failed["blocker_codes"])
 
+
+class NativeRunnerSelectionTests(unittest.TestCase):
+    def test_frozen_w4_runner_remains_the_default_for_round(self) -> None:
+        runner = stage.select_native_runner("round")
+        self.assertEqual(runner["capture"], "accepted-w4-v1")
+        self.assertEqual(runner["path"], stage.W4_RUNNER)
+        self.assertEqual(runner["sha256"], stage.W4_RUNNER_SHA256)
+        self.assertEqual(stage.select_native_runner("exid"), runner)
+
+    def test_exid_frame_once_runner_requires_explicit_exid_selection(self) -> None:
+        runner = stage.select_native_runner("exid", "exid-frame-once-v2")
+        self.assertEqual(runner["capture"], "exid-frame-once-v2")
+        self.assertEqual(runner["path"], stage.EXID_CAPTURE_V2_RUNNER)
+        self.assertEqual(stage.sha256(runner["path"]), runner["sha256"])
+        with self.assertRaisesRegex(stage.StageError, "scoped to exiD"):
+            stage.select_native_runner("round", "exid-frame-once-v2")
+
     def test_binding_and_attempts_must_keep_manifest_namespace_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
