@@ -1,0 +1,7 @@
+Portable W2b replay commands are in README.md in this capsule.
+
+Executed once, after explicit parent grant, from the repository root:
+
+GEOTRANSFER_W2B_NATIVE_LANE_RELEASE=granted bash runs/geographic_failure_multidataset/w2b_goal_observation/run_w2b_pair.sh
+
+The executed scratch command used the ignored output capsule, not this portable copy. Native run protocol SHA-256: c1fb3290ab2c092e9412f7e387bbc51420816141b576ad21c291dd579c901b29.
