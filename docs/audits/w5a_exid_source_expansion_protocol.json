@@ -145,6 +145,30 @@
       "whole-cohort pairwise independence receipt",
       "execution/resource and input/output hash receipt"
     ],
+    "primary_and_reserve_row_schema": {
+      "schema": "geotransfer-gap-w5a-exid-source-candidate-v1",
+      "identity_namespace": "exid-v2.1:w5a",
+      "stable_candidate_id": "SHA-256 of the canonical source-window identity fields dataset/version/site/recording/ego_track_id/family/first_frame/last_frame",
+      "required_fields": [
+        "candidate_id", "identity_namespace", "dataset", "version", "site", "recording",
+        "ego_source_id", "task_family", "task_phase", "event_source_frame",
+        "first_source_frame", "last_source_frame", "source_rate_hz", "output_sample_count",
+        "output_sample_spacing_source_frames", "batch", "selection_rank", "reserve_order",
+        "source_status", "source_exclusion_reasons", "source_eligibility_evidence",
+        "ego_source_mask", "ego_source_mask_sha256", "designated_actor_ids",
+        "full_source_moving_context_track_ids", "local_interaction_track_ids",
+        "source_window_raw_sha256", "full_context_bundle_sha256",
+        "tracks_csv_path", "tracks_csv_sha256", "tracks_meta_csv_path", "tracks_meta_csv_sha256",
+        "recording_meta_csv_path", "recording_meta_csv_sha256", "lanelet2_map_path",
+        "lanelet2_map_sha256", "opendrive_map_path", "opendrive_map_sha256",
+        "site_map_preflight_path", "site_map_preflight_sha256",
+        "candidate_evidence_path", "candidate_evidence_sha256", "source_protocol_sha256",
+        "cohort_independence_receipt_sha256", "technical_status"
+      ],
+      "candidate_evidence_file": "One compact JSON per discovered phase at candidate_evidence/<candidate_id>.json, excluding the self-referential file-hash field; bind it from the primary/reserve row after writing.",
+      "source_status_values": ["source_eligible_primary", "source_eligible_reserve", "source_excluded"],
+      "technical_status_value": "not_run_source_only"
+    },
     "output_root": "runs/geographic_failure_multidataset/exid_batch"
   }
 }
