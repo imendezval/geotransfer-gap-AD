@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -41,8 +42,8 @@ def _main_project() -> Path:
 
 
 MAIN_PROJECT = _main_project()
-OUTPUT_SCHEMA = "geotransfer-gap-w5-levelx-physical-native-stage-v1"
-RULESET = "w5-levelx-physical-native-rules-v1"
+OUTPUT_SCHEMA = "geotransfer-gap-w5-levelx-physical-native-stage-v3"
+RULESET = "w5-levelx-physical-native-rules-v3"
 PHYSICAL_AUDIT_SHA256 = "a66c70f4fe9fa66ba6e4f0bdd29132a04ffdbbeeb8358e0fa07f3fc90e993bd6"
 W4_RUNNER = MAIN_PROJECT / "runs/geographic_failure_multidataset/levelx_native_pilot/scripts/run_source_aligned_continue_v1.py"
 W4_RUNNER_SHA256 = "f1dc541c83504839eeac5d85c59083387b14740c09bc9d42c10aa6d536669e1b"
@@ -100,6 +101,53 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _load_batch_executor_policy_module():
+    path = PROJECT / "tools/experimental/geographic_failure_multidataset/levelx_batch_validation/batch_executor.py"
+    spec = importlib.util.spec_from_file_location("w5_batch_executor_resource_policy", path)
+    if spec is None or spec.loader is None:
+        raise StageError(f"cannot load accepted batch executor policy: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module, path
+
+
+def _executor_row_count_policy(manifest_path: Path, manifest: dict[str, Any],
+                               dataset: str, manifest_sha256: str,
+                               protocol_path: Path,
+                               protocol_sha256: str | None) -> dict[str, Any]:
+    """Reuse the batch executor's exact manifest/protocol-bound row budget."""
+    executor, executor_path = _load_batch_executor_policy_module()
+    protocol_pin = executor._manifest_pin(manifest.get("protocol"), manifest_path.parent, "protocol")
+    protocol_path = protocol_path.resolve()
+    if protocol_pin and (protocol_path != protocol_pin[0] or protocol_sha256 != protocol_pin[1]):
+        raise StageError("physical stage protocol differs from the manifest protocol pin")
+    if dataset == "round" and (
+        protocol_path != executor.ROUND_PROTOCOL_PATH.resolve()
+        or protocol_sha256 != executor.ROUND_PROTOCOL_REPORT_SHA256
+    ):
+        raise StageError("rounD physical stage protocol differs from the accepted W5r report protocol")
+    if not protocol_sha256 or sha256(protocol_path) != protocol_sha256:
+        raise StageError("physical stage protocol pin differs from the conversion binding")
+    policy = executor._track_row_count_policy(dataset, manifest_sha256, protocol_sha256)
+    policy = executor._bind_exid_v4_row_budget(
+        manifest, manifest_path, protocol_path, policy
+    )
+    return {
+        "policy": policy,
+        "effective_caps": {
+            "per_recording_bytes": executor.MAX_TRACK_CSV_BYTES_PER_RECORDING,
+            "total_bytes": executor.MAX_TRACK_CSV_BYTES_TOTAL,
+            "per_recording_rows": int(policy["per_recording"]),
+            "total_rows": int(policy["total"]),
+        },
+        "executor_path": str(executor_path),
+        "executor_sha256": sha256(executor_path),
+        "protocol_path": str(protocol_path),
+        "protocol_sha256": protocol_sha256,
+    }
 
 
 def cached_sha256(path: Path) -> str:
@@ -248,7 +296,8 @@ class _HashingTextLines:
 
 
 def verify_raw_source_windows(rows: list[dict[str, Any]], dataset: str,
-                              base: Path) -> list[dict[str, Any]]:
+                              base: Path,
+                              effective_caps: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Recompute source-window pins from the selected raw tracks files only.
 
     rounD's frozen digest includes every raw actor row in the inclusive crop;
@@ -256,6 +305,12 @@ def verify_raw_source_windows(rows: list[dict[str, Any]], dataset: str,
     for every source frame. This bounded pass also checks the complete selected
     tracks-file SHA against its catalog pin.
     """
+    caps = effective_caps or {
+        "per_recording_bytes": MAX_TRACK_CSV_BYTES_PER_RECORDING,
+        "total_bytes": MAX_TRACK_CSV_BYTES_TOTAL,
+        "per_recording_rows": MAX_TRACK_ROWS_PER_RECORDING,
+        "total_rows": MAX_TRACK_ROWS_TOTAL,
+    }
     grouped: dict[str, dict[str, Any]] = {}
     for row in rows:
         candidate_id = source_window_identity_sha256(identity_from_manifest_row(row, dataset))
@@ -275,10 +330,10 @@ def verify_raw_source_windows(rows: list[dict[str, Any]], dataset: str,
         if not path.is_file():
             raise StageError(f"pinned source tracks CSV is missing: {path}")
         byte_count = path.stat().st_size
-        if byte_count > MAX_TRACK_CSV_BYTES_PER_RECORDING:
+        if byte_count > caps["per_recording_bytes"]:
             raise StageError(f"tracks CSV exceeds physical-stage per-recording byte cap: {path}")
         total_bytes += byte_count
-        if total_bytes > MAX_TRACK_CSV_BYTES_TOTAL:
+        if total_bytes > caps["total_bytes"]:
             raise StageError("selected physical-stage tracks CSVs exceed total byte cap")
 
         selected = []
@@ -300,7 +355,7 @@ def verify_raw_source_windows(rows: list[dict[str, Any]], dataset: str,
             csv_data_rows = 0
             for source_row in reader:
                 csv_data_rows += 1
-                if csv_data_rows > MAX_TRACK_ROWS_PER_RECORDING:
+                if csv_data_rows > caps["per_recording_rows"]:
                     raise StageError(f"tracks CSV exceeds physical-stage per-recording row cap: {path}")
                 try:
                     actor_id = int(source_row["trackId"])
@@ -317,7 +372,7 @@ def verify_raw_source_windows(rows: list[dict[str, Any]], dataset: str,
                         item["ego_frames"].append(frame)
             actual_file_sha = line_source.hasher.hexdigest()
         total_rows += csv_data_rows
-        if total_rows > MAX_TRACK_ROWS_TOTAL:
+        if total_rows > caps["total_rows"]:
             raise StageError("selected physical-stage tracks CSVs exceed total row cap")
         if actual_file_sha != group["sha256"]:
             raise StageError(f"pinned tracks CSV SHA mismatch during raw-window verification: {path}")
@@ -378,7 +433,43 @@ def verify_stage_inputs(manifest_path: Path, batch_report_path: Path,
     expected_rows = ordered_manifest_rows(manifest, dataset, batch)
     if len(expected_rows) != 12:
         raise StageError("manifest batch does not contain exactly 12 frozen primaries")
-    raw_window_receipt = verify_raw_source_windows(expected_rows, dataset, manifest_path.parent)
+    conversion_preflight_path = batch_report_path.parent / "preflight.json"
+    if not conversion_preflight_path.is_file():
+        raise StageError("conversion output is missing the executor-generated preflight receipt")
+    conversion_preflight = read_json(conversion_preflight_path)
+    preflight_integrity = conversion_preflight.get("input_integrity", {})
+    protocol_path = Path(preflight_integrity.get("protocol_path", ""))
+    resource_policy = _executor_row_count_policy(
+        manifest_path, manifest, dataset, manifest_sha, protocol_path,
+        binding.get("protocol_sha256"),
+    )
+    expected_candidate_ids = [
+        source_window_identity_sha256(identity_from_manifest_row(row, dataset))
+        for row in expected_rows
+    ]
+    preflight_gates = conversion_preflight.get("gates", {})
+    if (conversion_preflight.get("manifest_sha256") != manifest_sha
+            or conversion_preflight.get("dataset") != dataset
+            or conversion_preflight.get("batch") != batch
+            or preflight_integrity.get("protocol_path") != resource_policy["protocol_path"]
+            or preflight_integrity.get("protocol_sha256") != resource_policy["protocol_sha256"]
+            or preflight_integrity.get("track_row_count_policy") != resource_policy["policy"]
+            or [row.get("candidate_id") for row in conversion_preflight.get("rows", [])]
+            != expected_candidate_ids
+            or preflight_gates.get("cohort_acceptance") != "accepted_exact_manifest_batch"
+            or preflight_gates.get("explicit_launch") != "authorized_exact_manifest_batch"
+            or preflight_gates.get("may_execute") is not True
+            or preflight_gates.get("stage_scope") != "source_conversion_only"):
+        raise StageError("conversion preflight receipt differs from the executor's exact manifest/protocol policy")
+    source_resource_cap_policy = {
+        **resource_policy,
+        "conversion_preflight_path": str(conversion_preflight_path.resolve()),
+        "conversion_preflight_sha256": sha256(conversion_preflight_path),
+    }
+    raw_window_receipt = verify_raw_source_windows(
+        expected_rows, dataset, manifest_path.parent,
+        resource_policy["effective_caps"],
+    )
     expected_by_candidate = {
         source_window_identity_sha256(identity_from_manifest_row(row, dataset)): row
         for row in expected_rows
@@ -435,6 +526,7 @@ def verify_stage_inputs(manifest_path: Path, batch_report_path: Path,
         "binding_sha256": sha256(binding_path), "dataset": dataset, "batch": batch,
         "rows": expected_rows, "attempts": attempts,
         "raw_window_receipt": raw_window_receipt,
+        "source_resource_cap_policy": source_resource_cap_policy,
         "binding_by_candidate": by_candidate,
     }
 
@@ -462,7 +554,109 @@ def source_route_rule(manifest_row: dict[str, Any], dataset: str,
                       lane_edges: dict[int, set[int]], crosswalk_ids: set[int],
                       actor_classes: dict[int, str]) -> dict[str, Any]:
     family = (manifest_row.get("family") if dataset == "round" else manifest_row.get("task_family"))
-    evidence = manifest_row.get("source_phase_evidence", {}) if dataset == "round" else {}
+    if dataset == "exid":
+        eligibility = manifest_row.get("source_eligibility_evidence", {})
+        eligibility = eligibility if isinstance(eligibility, dict) else {}
+        measurements = eligibility.get("source_gate_measurements", {})
+        measurements = measurements if isinstance(measurements, dict) else {}
+        route_support = measurements.get("route_support", {})
+        route_support = route_support if isinstance(route_support, dict) else {}
+        raw_transitions = route_support.get("transitions", [])
+        transitions_valid = isinstance(raw_transitions, list)
+        transitions = raw_transitions if transitions_valid else []
+        following = measurements.get("following", {})
+        following = following if isinstance(following, dict) else {}
+        event_frame = manifest_row.get("event_source_frame")
+        transition_checks = []
+        for transition in transitions:
+            if not isinstance(transition, dict):
+                transition_checks.append({"transition": transition, "supported": False,
+                                          "reason": "transition_is_not_an_object"})
+                continue
+            try:
+                source = int(transition["from"])
+                target = int(transition["to"])
+            except (KeyError, TypeError, ValueError):
+                transition_checks.append({"transition": transition, "supported": False,
+                                          "reason": "missing_lane_ids"})
+                continue
+            lanes_present = source in lane_edges and target in lane_edges
+            if transition.get("dashed_lateral") is True:
+                supported = (family == "lane_change_interaction"
+                             and transition.get("directed_successor") is False
+                             and event_frame is not None and lanes_present)
+                reason = None if supported else "dashed_lateral_not_allowed_by_frozen_family_or_map"
+            else:
+                supported = (transition.get("directed_successor") is True
+                             and target in lane_edges.get(source, set()) and lanes_present)
+                reason = None if supported else "directed_successor_not_present_in_converted_map"
+            transition_checks.append({"from_lane": source, "to_lane": target,
+                                      "dashed_lateral": bool(transition.get("dashed_lateral")),
+                                      "directed_successor": bool(transition.get("directed_successor")),
+                                      "source_lane_ids_present_in_converted_map": lanes_present,
+                                      "supported": supported, "reason": reason})
+        all_transitions_supported = (transitions_valid
+                                     and all(item["supported"] for item in transition_checks))
+        evidence_pin_matches = (
+            isinstance(eligibility.get("sha256"), str)
+            and eligibility.get("sha256") == manifest_row.get("candidate_evidence_sha256")
+        )
+        route_accepted = evidence_pin_matches and route_support.get("accepted") is True
+        if family == "longitudinal_following":
+            family_accepted = following.get("accepted") is True
+            status = ("supported_exid_v4_longitudinal_following"
+                      if route_accepted and family_accepted and all_transitions_supported
+                      else "exid_v4_following_or_directed_route_not_supported")
+        elif family == "lane_change_interaction":
+            has_lateral_phase = any(item.get("dashed_lateral") for item in transition_checks)
+            family_accepted = has_lateral_phase
+            status = ("supported_exid_v4_lane_change_interaction"
+                      if route_accepted and family_accepted and all_transitions_supported
+                      else "exid_v4_lane_change_route_evidence_not_supported")
+        else:
+            family_accepted = False
+            status = "exid_v4_family_route_rule_not_supported"
+        whole_window_graph_reachable = bool(
+            route_accepted and all_transitions_supported
+            and not any(item.get("dashed_lateral") for item in transition_checks)
+            and family == "longitudinal_following"
+        )
+        lateral = next((item for item in transition_checks if item.get("dashed_lateral")), None)
+        route_evidence_sha = hashlib.sha256(json.dumps({
+            "task_phase": manifest_row.get("task_phase"),
+            "source_gate_measurements": measurements,
+        }, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+           allow_nan=False).encode("utf-8")).hexdigest()
+        return {
+            "family": family,
+            "rule": "accepted exiD v4 source eligibility route evidence; converter goal sample 85 is reported separately",
+            "required_rule_status": status,
+            "source_family_route_rule_supported": status in (
+                "supported_exid_v4_longitudinal_following",
+                "supported_exid_v4_lane_change_interaction",
+            ),
+            "source_phase_supported_by_frozen_catalog": route_accepted and family_accepted and all_transitions_supported,
+            "source_whole_window_start_to_last_reachable": whole_window_graph_reachable,
+            "source_whole_window_directed_graph_reachable": whole_window_graph_reachable,
+            "source_start_lane_id": (int(transitions[0]["from"])
+                                      if transitions and isinstance(transitions[0], dict)
+                                      and "from" in transitions[0] else None),
+            "source_last_sample_lane_id": (int(transitions[-1]["to"])
+                                           if transitions and isinstance(transitions[-1], dict)
+                                           and "to" in transitions[-1] else None),
+            "source_route_transition_count": len(transitions) if transitions_valid else None,
+            "source_route_transition_checks": transition_checks,
+            "source_route_support_accepted": route_accepted,
+            "family_gate_accepted": family_accepted,
+            "source_eligibility_evidence_sha256": eligibility.get("sha256"),
+            "source_phase_evidence_sha256": route_evidence_sha,
+            "phase_edge": ({"from_lane": lateral["from_lane"], "to_lane": lateral["to_lane"],
+                            "dashed_lateral": True,
+                            "present_in_converted_source_map": lateral["source_lane_ids_present_in_converted_map"]}
+                           if lateral else None),
+            "designated_actor_ids": list(manifest_row.get("designated_actor_ids", [])),
+        }
+    evidence = manifest_row.get("source_phase_evidence", {})
     whole = evidence.get("directed_start_goal_route_reachable")
     result: dict[str, Any] = {
         "family": family,
@@ -694,7 +888,9 @@ def assess_physical_readiness(route_status: str, converter_goal_reachable: bool,
     blockers = []
     if route_status not in ("supported_phase_edge", "supported_phase_edge_whole_window_route_limited",
                             "supported_whole_window_directed_route", "supported_cycle_phase",
-                            "supported_crosswalk_feature"):
+                            "supported_crosswalk_feature",
+                            "supported_exid_v4_longitudinal_following",
+                            "supported_exid_v4_lane_change_interaction"):
         blockers.append("source_phase_route_rule_not_supported")
     if not converter_goal_reachable:
         blockers.append("converter_goal_sample85_route_unreachable")
@@ -857,7 +1053,9 @@ def _one_converted_row(inputs: dict[str, Any], manifest_row: dict[str, Any],
         route_ok = True
     else:
         route_ok = route_status in ("supported_phase_edge", "supported_whole_window_directed_route",
-                                    "supported_cycle_phase", "supported_crosswalk_feature")
+                                    "supported_cycle_phase", "supported_crosswalk_feature",
+                                    "supported_exid_v4_longitudinal_following",
+                                    "supported_exid_v4_lane_change_interaction")
     readiness = assess_physical_readiness(
         route_status, validation_route, dimensions_supported, masks_match,
         physical["ego_footprint_samples_outside_supported_road_union"],
@@ -874,10 +1072,11 @@ def _one_converted_row(inputs: dict[str, Any], manifest_row: dict[str, Any],
         "start_to_goal_reachable_by_converted_successors": validation_route,
         "binding_native_scope": binding_row.get("native_scope"),
     }
-    route["source_phase_evidence_sha256"] = hashlib.sha256(
-        json.dumps(family_evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                   allow_nan=False).encode("utf-8")
-    ).hexdigest()
+    if inputs["dataset"] == "round":
+        route["source_phase_evidence_sha256"] = hashlib.sha256(
+            json.dumps(family_evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                       allow_nan=False).encode("utf-8")
+        ).hexdigest()
     if not route_ok and "source_phase_route_rule_not_supported" not in readiness["blocker_codes"]:
         readiness["blocker_codes"].append("source_phase_route_rule_not_supported")
         readiness["native_readiness"] = "blocked_by_physical_or_route_gate"
@@ -961,6 +1160,7 @@ def physical_stage(args: argparse.Namespace) -> dict[str, Any]:
         "batch_report_sha256": inputs["batch_report_sha256"],
         "native_binding_sha256": inputs["binding_sha256"],
         "verified_source_raw_windows": inputs["raw_window_receipt"],
+        "source_resource_cap_policy": inputs["source_resource_cap_policy"],
         "physical_audit_source_sha256": sha256(PROJECT / "src/geotransfer_gap/validation/audit_physical_source.py"),
         "expected_physical_audit_source_sha256": PHYSICAL_AUDIT_SHA256,
         "stage_status_counts": counts,
