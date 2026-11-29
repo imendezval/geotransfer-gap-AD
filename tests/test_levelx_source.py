@@ -1,14 +1,19 @@
 from pathlib import Path
 from types import SimpleNamespace
+import hashlib
+import inspect
+import xml.etree.ElementTree as ET
 
 import pytest
 
-from geotransfer_gap.conversion import pipeline
-from geotransfer_gap.conversion.pipeline import (
-    ConversionConfig,
-    Converter,
+from geotransfer_gap.conversion import levelx_pipeline_v1 as pipeline
+from geotransfer_gap.conversion.pipeline import ConversionConfig, Converter as InDConverter
+from geotransfer_gap.conversion.levelx_pipeline_v1 import (
+    LevelXConverter,
     levelx_producer_fingerprints,
 )
+from geotransfer_gap.maps import lanelet as ind_lanelet
+from geotransfer_gap.maps import levelx_lanelet_v1
 from geotransfer_gap.sources import levelx
 from geotransfer_gap.sources.levelx import LevelXSource
 
@@ -116,9 +121,15 @@ def test_exid_map_boundary_uses_highway_subtype_and_round_uses_crosswalks(
 
 
 def test_inD_converter_defaults_remain_unadapted(tmp_path):
-    converter = Converter(ConversionConfig(recording=0, ego=0, first_frame=0), tmp_path)
-    assert converter.source_adapter is None
+    converter = InDConverter(ConversionConfig(recording=0, ego=0, first_frame=0), tmp_path)
+    assert not hasattr(converter, "source_adapter")
     assert converter.scene_name == "ind_00_track_0_frame_0"
+    source = LevelXSource("round", tmp_path)
+    levelx_converter = LevelXConverter(
+        ConversionConfig(recording=0, ego=0, first_frame=0), tmp_path, source
+    )
+    assert levelx_converter.scene_name == "round_00_track_0_frame_0"
+    assert levelx_converter.source_adapter is source
 
 
 def test_levelx_producer_fingerprints_pin_converter_map_and_writer(monkeypatch, tmp_path):
@@ -143,4 +154,42 @@ def test_levelx_producer_fingerprints_pin_converter_map_and_writer(monkeypatch, 
         "behaviorbench_reader",
     }
     assert fingerprints["behaviorbench_writer"]["path"] == str(writer.resolve())
+    assert fingerprints["converter"]["path"].endswith("levelx_pipeline_v1.py")
+    assert fingerprints["lanelet_map_producer"]["path"].endswith(
+        "levelx_lanelet_v1.py"
+    )
     assert len(fingerprints["lanelet_map_producer"]["sha256"]) == 64
+    assert fingerprints["converter"]["sha256"] == hashlib.sha256(
+        Path(fingerprints["converter"]["path"]).read_bytes()
+    ).hexdigest()
+
+
+def test_historical_ind_producer_files_keep_the_archived_contract_hashes():
+    project = Path(__file__).resolve().parents[1]
+    assert hashlib.sha256(
+        (project / "src/geotransfer_gap/conversion/pipeline.py").read_bytes()
+    ).hexdigest() == "68d659335b16475d10997ee830138a44a95c12af8353a4d556986f2d3f264b87"
+    assert hashlib.sha256(
+        (project / "src/geotransfer_gap/maps/lanelet.py").read_bytes()
+    ).hexdigest() == "5e28d329d81a29e6355a194c204eca0e4f8d16f5f40de48c5b8c8b9da1729352"
+
+
+def test_levelx_map_projection_keeps_explicit_utm_zone(monkeypatch):
+    captured = {}
+
+    class Result:
+        stdout = "100.0 200.0\n101.0 201.0\n"
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        return Result()
+
+    monkeypatch.setattr(levelx_lanelet_v1.subprocess, "run", fake_run)
+    osm = ET.fromstring(
+        '<osm><node id="1" lon="7.0" lat="50.0" />'
+        '<node id="2" lon="7.1" lat="50.1" /></osm>'
+    )
+    nodes = levelx_lanelet_v1.project_nodes(osm, 90.0, 190.0, utm_zone=32)
+    assert "+zone=32" in captured["command"]
+    assert nodes == {1: (10.0, 10.0), 2: (11.0, 11.0)}
+    assert len(inspect.signature(ind_lanelet.project_nodes).parameters) == 3

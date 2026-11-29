@@ -2,7 +2,6 @@ from geotransfer_gap.config import settings
 import math
 import subprocess
 import xml.etree.ElementTree as ET
-from pathlib import Path
 import numpy as np
 
 SOURCE = settings().source
@@ -126,7 +125,7 @@ def point_polyline_distance(point, coords):
     return best
 
 
-def project_nodes(osm, origin_x, origin_y, utm_zone=32):
+def project_nodes(osm, origin_x, origin_y):
     nodes = osm.findall("node")
     payload = "".join((f"{n.get('lon')} {n.get('lat')}\n" for n in nodes))
     proc = subprocess.run(
@@ -138,7 +137,7 @@ def project_nodes(osm, origin_x, origin_y, utm_zone=32):
             "+datum=WGS84",
             "+to",
             "+proj=utm",
-            f"+zone={int(utm_zone)}",
+            "+zone=32",
             "+datum=WGS84",
         ],
         input=payload,
@@ -154,27 +153,11 @@ def project_nodes(osm, origin_x, origin_y, utm_zone=32):
     }
 
 
-def make_roads_from_path(
-    lanelet_path,
-    recording_meta,
-    edge_mode="all",
-    emit_crosswalks=False,
-    road_subtypes=("road", "bus_lane"),
-    utm_zone=32,
-):
-    """Convert one explicit Lanelet2 source map into the binary road schema.
-
-    The inD wrapper below retains its original paths and subtype defaults. Other
-    dataset adapters may pass a pinned map path and explicit supported subtypes.
-    Connectivity remains derived from shared directed boundary identities.
-    """
-    lanelet_path = Path(lanelet_path)
+def make_roads(recording_meta, recording, edge_mode="all", emit_crosswalks=False):
+    lanelet_path, _ = map_paths(recording_meta, recording)
     osm = ET.parse(lanelet_path).getroot()
     nodes = project_nodes(
-        osm,
-        float(recording_meta["xUtmOrigin"]),
-        float(recording_meta["yUtmOrigin"]),
-        utm_zone=utm_zone,
+        osm, float(recording_meta["xUtmOrigin"]), float(recording_meta["yUtmOrigin"])
     )
     ways = {}
     way_nodes = {}
@@ -187,7 +170,10 @@ def make_roads_from_path(
     lanes = {}
     for rel in osm.findall("relation"):
         tags = {t.get("k"): t.get("v") for t in rel.findall("tag")}
-        if tags.get("type") != "lanelet" or tags.get("subtype") not in road_subtypes:
+        if tags.get("type") != "lanelet" or tags.get("subtype") not in (
+            "road",
+            "bus_lane",
+        ):
             continue
         refs = {
             m.get("role"): int(m.get("ref"))
@@ -292,13 +278,3 @@ def make_roads_from_path(
                 }
             )
     return (roads, lanes)
-
-
-def make_roads(recording_meta, recording, edge_mode="all", emit_crosswalks=False):
-    lanelet_path, _ = map_paths(recording_meta, recording)
-    return make_roads_from_path(
-        lanelet_path,
-        recording_meta,
-        edge_mode=edge_mode,
-        emit_crosswalks=emit_crosswalks,
-    )

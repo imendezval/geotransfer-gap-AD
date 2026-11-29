@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from geotransfer_gap.maps.lanelet import make_roads_from_path
+from geotransfer_gap.maps.levelx_lanelet_v1 import make_roads_from_path
 from geotransfer_gap.sources.ind import interpolate_actor
 
 

@@ -44,32 +44,6 @@ def enforce_actor_capacity(count):
         )
 
 
-def file_fingerprint(path):
-    path = Path(path).resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"Producer source is missing: {path}")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    return {"path": str(path), "sha256": digest}
-
-
-def levelx_producer_fingerprints():
-    package = Path(__file__).resolve().parents[1]
-    bench = settings().bench
-    return {
-        "converter": file_fingerprint(__file__),
-        "source_adapter": file_fingerprint(package / "sources/levelx.py"),
-        "source_interpolator": file_fingerprint(package / "sources/ind.py"),
-        "lanelet_map_producer": file_fingerprint(package / "maps/lanelet.py"),
-        "binary_wrapper": file_fingerprint(package / "conversion/binary.py"),
-        "behaviorbench_writer": file_fingerprint(
-            bench / "pufferlib/ocean/drive/drive.py"
-        ),
-        "behaviorbench_reader": file_fingerprint(
-            bench / "pufferlib/prediction/binary_reader.py"
-        ),
-    }
-
-
 from dataclasses import dataclass
 
 
@@ -97,15 +71,12 @@ class ConversionConfig:
 
 class Converter:
 
-    def __init__(self, config, output_root, source_adapter=None):
+    def __init__(self, config, output_root):
         self.config = config
-        self.source_adapter = source_adapter
         self.output = Path(output_root).resolve() / "testing"
         self.frames = np.arange(91, dtype=float) * 2.5 + config.first_frame
-        dataset_prefix = "ind" if source_adapter is None else source_adapter.dataset
         self.scene_name = (
-            f"{dataset_prefix}_{config.recording:02d}_track_"
-            f"{config.ego}_frame_{config.first_frame}"
+            f"ind_{config.recording:02d}_track_{config.ego}_frame_{config.first_frame}"
         )
 
     def continued_background_goal(self, obj):
@@ -166,12 +137,7 @@ class Converter:
             ):
                 assert math.dist((source_point["x"], source_point["y"]), (x, y)) < 0.01
         assert len(self.frames) == 91 and float(recording_meta["frameRate"]) == 25.0
-        if self.source_adapter is None:
-            _, opendrive_path = map_paths(recording_meta, self.config.recording)
-        else:
-            _, opendrive_path = self.source_adapter.map_paths(
-                recording_meta, self.config.recording
-            )
+        _, opendrive_path = map_paths(recording_meta, self.config.recording)
         odr_header = ET.parse(opendrive_path).getroot().find("header")
         odr_offset = odr_header.find("offset")
         origin_delta = math.dist(
@@ -194,13 +160,6 @@ class Converter:
                 )
                 < 1e-05
             )
-            if self.source_adapter is not None:
-                assert np.max(
-                    abs(np.array([v["y"] for v in src["velocity"]]) - obj["traj_vy"])
-                ) < 1e-05
-                for field in ("width", "length"):
-                    if field in obj:
-                        assert abs(float(src[field]) - float(obj[field])) < 1e-04
         ego = data["objects"][0]
         ego_pts = [(p["x"], p["y"]) for p in ego["position"]]
         lane_lines = [lane["coords"] for lane in lanes.values()]
@@ -226,7 +185,7 @@ class Converter:
                 if next_id not in reachable:
                     reachable.add(next_id)
                     frontier.append(next_id)
-        report = {
+        return {
             "recording": self.config.recording,
             "location": int(recording_meta["locationId"]),
             "ego_track": self.config.ego,
@@ -263,67 +222,6 @@ class Converter:
             "ego_goal_lane_reachable_by_successors": nearest_lanes[1] in reachable,
             "binary_round_trip": "passed",
         }
-        if self.source_adapter is not None:
-            report["source_adapter"] = self.source_adapter.report_context(
-                self.config.recording, recording_meta
-            )
-            source_masks = []
-            for obj in sorted(data["objects"], key=lambda actor: actor["id"]):
-                mask = [int(valid) for valid in obj["valid"]]
-                source_masks.append(
-                    {
-                        "id": obj["id"],
-                        "valid_sample_count": sum(mask),
-                        "invalid_sample_count": len(mask) - sum(mask),
-                        "mask_sha256": hashlib.sha256(bytes(mask)).hexdigest(),
-                    }
-                )
-            report["source_validity"] = {
-                "samples_per_actor": len(data["objects"][0]["valid"]),
-                "actor_count": len(source_masks),
-                "valid_sample_count": sum(x["valid_sample_count"] for x in source_masks),
-                "invalid_sample_count": sum(
-                    x["invalid_sample_count"] for x in source_masks
-                ),
-                "aggregate_mask_sha256": hashlib.sha256(
-                    json.dumps(source_masks, separators=(",", ":"), sort_keys=True).encode()
-                ).hexdigest(),
-                "per_actor": source_masks,
-            }
-            report["source_dimensions"] = {
-                "actors": len(data["objects"]),
-                "source_supported_actor_count": sum(
-                    bool(obj.get("source_dimensions_supported"))
-                    for obj in data["objects"]
-                ),
-                "imputed_actor_ids": [
-                    obj["id"]
-                    for obj in data["objects"]
-                    if not obj.get("source_dimensions_supported")
-                ],
-                "source_classes": {
-                    cls: sum(
-                        obj.get("source_class") == cls for obj in data["objects"]
-                    )
-                    for cls in sorted({obj.get("source_class") for obj in data["objects"]})
-                },
-                "per_actor": [
-                    {
-                        "id": obj["id"],
-                        "source_class": obj["source_class"],
-                        "source_dimensions_m": obj["source_dimensions_m"],
-                        "source_dimensions_supported": obj[
-                            "source_dimensions_supported"
-                        ],
-                        "converted_length_m": obj["length"],
-                        "converted_width_m": obj["width"],
-                        "dimension_imputed": obj["dimension_imputed"],
-                    }
-                    for obj in sorted(data["objects"], key=lambda actor: actor["id"])
-                ],
-            }
-            report["producer_fingerprints"] = levelx_producer_fingerprints()
-        return report
 
     def plot_scene(self, data, lanes):
         import matplotlib
@@ -369,17 +267,10 @@ class Converter:
 
     def run(self):
         self.output.mkdir(parents=True, exist_ok=True)
-        if self.source_adapter is None:
-            tracks, meta, recording_meta = load_tracks(self.config, self.frames)
-            actor_interpolator = interpolate_actor
-        else:
-            tracks, meta, recording_meta = self.source_adapter.load_tracks(
-                self.config, self.frames
-            )
-            actor_interpolator = self.source_adapter.interpolate_actor
+        tracks, meta, recording_meta = load_tracks(self.config, self.frames)
         candidate_objects = []
         for track_id in sorted(tracks, key=lambda x: (x != self.config.ego, x)):
-            obj = actor_interpolator(
+            obj = interpolate_actor(
                 self.config, self.frames, track_id, tracks[track_id], meta[track_id]
             )
             if obj is not None:
@@ -454,20 +345,12 @@ class Converter:
             (obj["valid"][0] for obj in objects)
         )
         objects[0]["goalPosition"] = objects[0]["position"][self.config.goal_sample]
-        if self.source_adapter is None:
-            roads, lanes = make_roads(
-                recording_meta,
-                self.config.recording,
-                self.config.edge_mode,
-                self.config.emit_crosswalks,
-            )
-        else:
-            roads, lanes = self.source_adapter.make_roads(
-                recording_meta,
-                self.config.recording,
-                self.config.edge_mode,
-                self.config.emit_crosswalks,
-            )
+        roads, lanes = make_roads(
+            recording_meta,
+            self.config.recording,
+            self.config.edge_mode,
+            self.config.emit_crosswalks,
+        )
         data = {
             "name": self.scene_name,
             "scenario_id": self.scene_name,
@@ -557,23 +440,10 @@ def main():
         "--emit-crosswalks", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--output-root", type=Path, required=True)
-    parser.add_argument("--levelx-dataset", choices=["exid", "round"])
-    parser.add_argument("--source-root", type=Path)
     args = vars(parser.parse_args())
     output = args.pop("output_root")
-    levelx_dataset = args.pop("levelx_dataset")
-    source_root = args.pop("source_root")
     args["exclude_track_ids"] = tuple(args["exclude_track_ids"])
-    source_adapter = None
-    if levelx_dataset is not None:
-        if source_root is None:
-            parser.error("--source-root is required with --levelx-dataset")
-        from geotransfer_gap.sources.levelx import LevelXSource
-
-        source_adapter = LevelXSource(levelx_dataset, source_root)
-    elif source_root is not None:
-        parser.error("--source-root requires --levelx-dataset")
-    Converter(ConversionConfig(**args), output, source_adapter=source_adapter).run()
+    Converter(ConversionConfig(**args), output).run()
 
 
 if __name__ == "__main__":
