@@ -2,7 +2,7 @@
 
 ## Result
 
-The source-only selector produced 24 ordered primaries, 12 in each batch, and 48 independent reserves from rounD v1.1. The independently recomputed audit passed. This is a frozen source-selection artifact for independent review; it is not a W5 source gate acceptance and authorizes no conversion, native replay, traffic check, semantic approval, or technical replacement.
+The source-only selector produced 24 ordered primaries, 12 in each batch, and a separately filtered order of 48 independent reserves from rounD v1.1. The independently recomputed audit passed. This is a frozen source-selection artifact for independent review; it is not a W5 source gate acceptance and authorizes no conversion, native replay, traffic check, semantic approval, or technical replacement.
 
 The scan used the exact producer bytes with SHA-256 `1d135f30ae3e5237293fd2d0dd399ecd0fda1d4bcabcc4a931b105177c46adb4`. The run receipt records actual Git HEAD `76424e5c9a96608f23cc0348ae2bc8b5cb2cee6e` separately and reports that the worktree was dirty. The source selection file was untracked during the scan; its recorded SHA now binds the exact bytes committed with this report. The fixed window grid, definitions, ranking, quotas, and caps were in that producer before the scan. No W4 replay result, conversion output, or controller outcome was read.
 
@@ -53,7 +53,7 @@ The cohort uses the source-only family quotas and fallback order in the protocol
 
 The B2 site mix reflects the fixed family quota plus declared fallback order; it was not changed after observing the output. The primary target was reached in both batches. Family quotas were short by two approach rows and one VRU row in B1, and by two approach rows and two VRU rows in B2. The frozen fallback filled those slots without exceeding caps. Site-0 controls are spread across recordings 2–13, one row each; site 1 and site 2 each contribute six rows from their sole recording.
 
-The selector also retains all 836 non-primary candidate rows in immutable reserve order. The first 48 are independent of the primaries and each other. None authorizes a replacement. Temporal/shared-track independence is checked within recording: every pair has at least 250 source frames between inclusive endpoints and no shared moving context IDs. The actual minimum same-recording gap is 275 frames (11 seconds). The cohort-wide cap check is site ≤14 and recording ≤6.
+The selector retains all 836 non-primary candidate rows in the complete immutable `.reserves` order. That list is not an independent-reserve list: 12 of its first 48 rows conflict with primaries. A separate `independent_reserve_order` filters the complete list against all primaries and each previously retained reserve; all 48 rows in this filtered order have zero conflicts with primaries and with one another. Both orders remain preserved, and neither authorizes a replacement. Temporal/shared-track independence is checked within recording: every pair has at least 250 source frames between inclusive endpoints and no shared moving context IDs. The actual minimum same-recording gap is 275 frames (11 seconds). The cohort-wide cap check is site ≤14 and recording ≤6.
 
 ## Independent audit
 
