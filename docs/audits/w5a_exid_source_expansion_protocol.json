@@ -8,7 +8,9 @@
     "source_subtree": "data/levelxdata/exiD-dataset-v2.1",
     "source_is_read_only": true,
     "w4_completion_receipt": "runs/geographic_failure_multidataset/levelx_native_pilot/reports/exid_native_completion_v1.json",
-    "w4_completion_receipt_sha256": "6279a52c495c5bd489c7d40fd690a70e3ef5a739566a32406ee7a7e825945a1b"
+    "w4_completion_receipt_sha256": "6279a52c495c5bd489c7d40fd690a70e3ef5a739566a32406ee7a7e825945a1b",
+    "w4_full_context_helper": "runs/geographic_failure_multidataset/worktrees/levelx-native-pilot/src/geotransfer_gap/corpus/source_only_protocol.py",
+    "w4_full_context_helper_sha256": "eb772da53d6cc97e1ee27afb5fed5604fcb455be0f0931fb8ad1d041258576b2"
   },
   "resource_budget": {
     "max_recordings": 21,
@@ -28,12 +30,12 @@
     "processing_order": "Round-robin by selected rank (first, middle, last), then numeric site ID, then numeric recording ID. Process a selected recording only as a whole."
   },
   "source_task_unit": {
-    "unit": "one exiD source vehicle track and one first eligible 10-second source phase in one recording",
+    "unit": "one exiD source vehicle track and one first eligible 9-second source phase in one recording",
     "source_rate_hz": 25,
-    "output_phase_samples": 101,
+    "output_phase_samples": 91,
     "output_phase_rate_hz": 10,
-    "output_sampling": "Use the accepted LevelXSource and inD interpolate_actor path on source frame coordinates start + 2.5*k, k=0..100. Preserve the exact raw 25 Hz phase rows separately.",
-    "phase_window": "251 inclusive source frames. Event phases place the event frame at offset 50; non-event control/following phases begin at the earliest eligible frame.",
+    "output_sampling": "Use the accepted LevelXSource and inD interpolate_actor path on source frame coordinates start + 2.5*k, k=0..90. Preserve the exact raw 25 Hz phase rows separately.",
+    "phase_window": "226 inclusive source frames, matching the accepted source-only protocol crop. Event phases place the event frame at offset 50; non-event control/following phases begin at the earliest eligible frame.",
     "one_phase_rule": "Keep only the earliest eligible full phase per ego source track. If events share a frame, precedence is leader_braking, leader_stop, entry_merge, exit, lane_change_interaction, longitudinal_following, uncontested_control. Never select an alternative window for that ego track in this milestone.",
     "identity_namespace": "exid-v2.1:w5a:<recording>:<ego-track>:<family>:<first-frame>"
   },
@@ -41,7 +43,7 @@
     {
       "id": "uncontested_control",
       "target_per_batch": 2,
-      "definition": "A full 251-frame ego phase with one mapped, direction-consistent highway lanelet path; no lanelet transition, laneChange flag, leadId relation, leader braking/stop phase, explicit entry/exit/ramp event, or moving context vehicle/VRU meeting the protocol context mask. This is a source screen, not a safety claim."
+      "definition": "A full 226-frame ego phase with one mapped, direction-consistent highway lanelet path; no lanelet transition, laneChange flag, leadId relation, leader braking/stop phase, explicit entry/exit/ramp event, or a local interaction screen (distinct moving vehicle/VRU within 50 m for at least 5 simultaneous raw frames). Full recording-crop moving context is retained separately for cohort independence. This is a source screen, not a safety claim."
     },
     {
       "id": "longitudinal_following",
@@ -77,21 +79,23 @@
   "map_and_source_preflights": {
     "map_scope": "For every selected site, read the pinned LevelXSource Lanelet2 and OpenDRIVE pair. Reuse LevelXSource.report_context and make_roads with the exiD highway subtype and UTM zone 32. No native map loader is called.",
     "registration_limit_m": 0.5,
-    "per_phase_lane_support": "At least 95% of 101 interpolated ego centers must have a source laneletId present in the selected site map, be within lane width/2 + 1.0 m of that lanelet centerline, and have heading error <= 20 degrees from lane direction.",
+    "per_phase_lane_support": "At least 95% of 91 interpolated ego centers must have a source laneletId present in the selected site map, be within lane width/2 + 1.0 m of that lanelet centerline, and have heading error <= 20 degrees from lane direction.",
     "route_support": "All observed laneletId transitions in a selected phase must be explicit directed successors, or for lane-change_interaction the exact dashed same-direction shared-boundary relation. Keep route and lateral-change edges distinct.",
-    "actor_integrity": "Ego and designated interaction actors require finite continuous source positions/headings/velocities, positive raw source length and width, exact frame identities, and no missing source frame within the phase. Use the existing LevelXSource and inD interpolation implementation."
+    "actor_integrity": "Ego and designated interaction actors require finite continuous source positions/headings/velocities, positive raw source length and width, exact frame identities, and no missing source frame within the phase. Use the existing LevelXSource and inD interpolation implementation.",
+    "context_class_metadata": "The entire selected recording must have a trackMeta row for every trackId present in tracks.csv; otherwise record the exact orphan IDs and exclude the recording from converter-eligible selection. Count trackMeta IDs with no raw track rows. Map every exiD class through LevelXSource.PROFILES['exid']; unsupported classes are explicit recording exclusions, never silently dropped. Context actors use the mapped supported classes. Preserve raw source dimensions and separately mark missing/nonpositive dimensions; designated ego/task actors require positive dimensions, while all other source-moving context IDs remain in the independence set even if converter dimension defaults would apply."
   },
   "moving_context_and_independence": {
-    "moving_context_track": "A distinct source vehicle or VRU with abs(planar speed) > 0.5 m/s and simultaneous center distance <= 50 m from the ego at >=5 source frames in the 251-frame phase. Include the designated leader/interaction actor whether or not it meets the general context threshold.",
+    "full_source_moving_context": "For every inclusive 226-frame phase, reuse accepted source_only_protocol.source_context_actors from the W4 LevelX native-pilot worktree at runs/geographic_failure_multidataset/worktrees/levelx-native-pilot/src/geotransfer_gap/corpus/source_only_protocol.py. Map exiD classes through LevelXSource to car/truck_bus/pedestrian/bicycle; bind trackMeta and raw track IDs; follow its 91 source sample grid first_frame + 2.5*k, k=0..90; require at least 2 raw rows and at least 2 valid interpolated samples; compute raw path over all inclusive phase rows; moving means path >=1.0 m. Retain every such moving context actor regardless of distance or number of visible raw frames, with no actor cap. Union the designated leader/interaction actor IDs and local interaction actors even if they are stationary or below 1.0 m path.",
+    "local_task_context_measurement": "Separately report distinct moving vehicle/VRU tracks with abs(planar speed)>0.5 m/s and simultaneous center distance <=50m from ego for >=5 raw frames; this local feature never substitutes for full source context in independence.",
     "time_separation": "Within one recording, any two selected phases must be separated by at least 250 source frames (10 seconds) between the earlier phase end and the later phase start.",
-    "track_separation": "Within one recording, selected phases may share neither an ego ID nor any moving-context actor ID; each candidate stores all IDs and raw window hashes used for this check.",
+    "track_separation": "Within one recording, selected phases may share neither an ego ID nor any full source-moving-context actor ID; each candidate stores all IDs and raw window hashes used for this check.",
     "whole_cohort_receipt": "Evaluate every unordered pair among B1 and B2 primaries, record both temporal gap and context/ego track intersections, and require zero conflicts. Do not weaken either condition to reach 24."
   },
   "source_exclusions": [
     "recording metadata missing, duplicate, ID mismatch, or unsupported frame rate",
     "selected source file absent, malformed, over byte/row cap, or recordingId mismatch",
     "unsupported source actor class, nonpositive ego/task-actor dimensions, nonfinite required values, duplicate or missing source frames",
-    "no full 251-frame phase or fewer than 101 valid outputs from the accepted interpolation path",
+    "no full 226-frame phase or fewer than 91 valid outputs from the accepted interpolation path",
     "missing/unmatched laneletId, map registration delta above 0.5 m, or phase lane/heading support below 95 percent",
     "following/braking/stop relation lacks source leadId and mapped directed support",
     "entry/exit/ramp/lane-change semantics lack explicit source topology and actor evidence",
@@ -129,6 +133,7 @@
       "all recording metadata used for the inventory and selected recording metadata/tracksMeta/tracks CSVs",
       "selected-site Lanelet2 and OpenDRIVE maps",
       "LevelXSource, existing inD interpolation, Lanelet map builder and route/lane-change preflight source files",
+      "accepted W4 source_only_protocol.source_context_actors helper for full moving-context eligibility",
       "accepted W4 exiD completion receipt and its three native-map receipts"
     ],
     "machine_outputs": [
