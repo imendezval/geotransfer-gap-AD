@@ -204,7 +204,7 @@ def load_map(source: LevelXSource, recording: int, recording_meta: dict):
     lanelet_path, opendrive_path = source.map_paths(recording_meta, recording)
     osm = ET.parse(lanelet_path).getroot()
     origin_x, origin_y = float(recording_meta["xUtmOrigin"]), float(recording_meta["yUtmOrigin"])
-    nodes = map_geometry.project_nodes(osm, origin_x, origin_y, utm_zone=32)
+    nodes = map_geometry.project_nodes(osm, origin_x, origin_y)
     ways = {
         int(way.get("id")): [nodes[int(node.get("ref"))] for node in way.findall("nd")]
         for way in osm.findall("way")
