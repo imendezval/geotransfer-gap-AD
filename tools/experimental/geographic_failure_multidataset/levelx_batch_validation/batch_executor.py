@@ -439,8 +439,10 @@ def normalize_batch(manifest: dict[str, Any], dataset: str, batch: str,
         prior_rows.append(identity)
         if not row["raw_window_sha256"]:
             raise PreflightError(f"row {rank} missing source-window hash")
-        if int(row["raw_window_row_count"]) != 226:
-            raise PreflightError(f"row {rank} source-window row count is not 226")
+        if dataset == "exid" and int(row["raw_window_row_count"]) != 226:
+            raise PreflightError(f"row {rank} source-window ego row count is not 226")
+        if dataset == "round" and int(row["raw_window_row_count"]) < 226:
+            raise PreflightError(f"row {rank} source-window row count is smaller than its 226 ego frames")
     return rows
 
 
@@ -483,6 +485,8 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
             raise PreflightError("selected unique tracks CSVs exceed total byte cap")
         selected = {int(row["ego_id"]): row for row in grouped}
         raw_rows: dict[str, list[dict[str, str]]] = {row["candidate_id"]: [] for row in grouped}
+        ego_rows: dict[str, list[dict[str, str]]] = {row["candidate_id"]: [] for row in grouped}
+        round_dataset = grouped[0]["dataset"] == "round"
         csv_data_rows = 0
         with path.open("rb") as stream:
             line_source = _HashingTextLines(stream)
@@ -498,9 +502,17 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
                     frame = int(source_row["frame"])
                 except (TypeError, ValueError):
                     continue
-                row = selected.get(actor)
-                if row and int(row["first_frame"]) <= frame <= int(row["last_frame"]):
-                    raw_rows[row["candidate_id"]].append(source_row)
+                if round_dataset:
+                    for row in grouped:
+                        if int(row["first_frame"]) <= frame <= int(row["last_frame"]):
+                            raw_rows[row["candidate_id"]].append(source_row)
+                            if actor == int(row["ego_id"]):
+                                ego_rows[row["candidate_id"]].append(source_row)
+                else:
+                    row = selected.get(actor)
+                    if row and int(row["first_frame"]) <= frame <= int(row["last_frame"]):
+                        raw_rows[row["candidate_id"]].append(source_row)
+                        ego_rows[row["candidate_id"]].append(source_row)
         actual_sha = line_source.hasher.hexdigest()
         total_rows += csv_data_rows
         if total_rows > MAX_TRACK_ROWS_TOTAL:
@@ -509,8 +521,9 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
             raise PreflightError(f"tracks CSV SHA-256 mismatch: {path}")
         for row in grouped:
             candidate_rows = raw_rows[row["candidate_id"]]
+            candidate_ego_rows = ego_rows[row["candidate_id"]]
             first, last = int(row["first_frame"]), int(row["last_frame"])
-            actual_frames = [int(item["frame"]) for item in candidate_rows]
+            actual_frames = [int(item["frame"]) for item in candidate_ego_rows]
             if actual_frames != list(range(first, last + 1)):
                 raise PreflightError(f"candidate {row['candidate_id']} raw ego window has a duplicate or missing frame")
             identity = {
@@ -519,10 +532,11 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
                 "ego_track_id": row["ego_id"], "family": row["family"],
                 "first_frame": row["first_frame"], "last_frame": row["last_frame"],
             }
-            actual_window_sha = source_window_rows_sha256(identity, candidate_rows)
+            hash_rows = candidate_rows if round_dataset else candidate_ego_rows
+            actual_window_sha = source_window_rows_sha256(identity, hash_rows)
             if actual_window_sha != row["raw_window_sha256"]:
                 raise PreflightError(f"candidate {row['candidate_id']} raw source-window hash mismatch")
-            if len(candidate_rows) != int(row["raw_window_row_count"]):
+            if len(hash_rows) != int(row["raw_window_row_count"]):
                 raise PreflightError(f"candidate {row['candidate_id']} raw source-window row count mismatch")
         checked.append({"path": key, "sha256": actual_sha,
                         "candidate_windows_verified": len(grouped),

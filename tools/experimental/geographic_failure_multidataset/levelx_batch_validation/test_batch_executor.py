@@ -157,10 +157,12 @@ class BatchContractTests(unittest.TestCase):
             path = Path(tmp) / "tracks.csv"
             raw_rows = [{"trackId": "17", "frame": str(frame), "xCenter": str(frame / 10)}
                         for frame in range(226)]
+            context_rows = [{"trackId": "18", "frame": str(frame), "xCenter": str(frame / 5)}
+                            for frame in range(0, 226, 2)]
             with path.open("w", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=["trackId", "frame", "xCenter"])
                 writer.writeheader()
-                writer.writerows(raw_rows)
+                writer.writerows([*raw_rows, *context_rows])
             identity = {"dataset": "exid", "version": "2.1", "site": 1,
                         "recording": 1, "ego_track_id": 17, "family": "longitudinal_following",
                         "first_frame": 0, "last_frame": 225}
@@ -176,6 +178,75 @@ class BatchContractTests(unittest.TestCase):
             self.assertEqual(checked[0]["candidate_windows_verified"], 1)
             row["raw_window_sha256"] = "0" * 64
             with self.assertRaisesRegex(batch_executor.PreflightError, "raw source-window hash mismatch"):
+                batch_executor._verify_tracks_and_raw_windows([row])
+
+    @staticmethod
+    def _round_window_fixture(path: Path) -> tuple[dict, list[dict], list[dict]]:
+        identity = {"dataset": "round", "version": "1.1", "site": 1,
+                    "recording": 0, "ego_track_id": 17, "family": "mapped_entry",
+                    "first_frame": 0, "last_frame": 225}
+        ego_rows = [{"trackId": "17", "frame": str(frame), "xCenter": str(frame / 10),
+                     "yCenter": "0"} for frame in range(226)]
+        context_rows = [{"trackId": "18", "frame": str(frame), "xCenter": str(frame / 5),
+                         "yCenter": "1"} for frame in range(0, 226, 2)]
+        raw_rows = [*ego_rows, *context_rows]
+        with path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=["trackId", "frame", "xCenter", "yCenter"])
+            writer.writeheader()
+            writer.writerows(raw_rows)
+        return identity, ego_rows, raw_rows
+
+    def test_round_hashes_every_source_row_and_separately_checks_ego_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "round_tracks.csv"
+            identity, ego_rows, raw_rows = self._round_window_fixture(path)
+            row = {
+                "candidate_id": levelx_task_selection.source_window_identity_sha256(identity),
+                **identity,
+                "ego_id": identity["ego_track_id"],
+                "tracks": (path, hashlib.sha256(path.read_bytes()).hexdigest()),
+                "raw_window_sha256": levelx_task_selection.source_window_rows_sha256(identity, raw_rows),
+                "raw_window_row_count": len(raw_rows),
+            }
+            checked = batch_executor._verify_tracks_and_raw_windows([row])
+            self.assertEqual(checked[0]["candidate_windows_verified"], 1)
+            self.assertEqual(len(ego_rows), 226)
+            self.assertGreater(row["raw_window_row_count"], len(ego_rows))
+
+    def test_round_rejects_ego_only_digest_for_full_source_crop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "round_tracks.csv"
+            identity, ego_rows, raw_rows = self._round_window_fixture(path)
+            row = {
+                "candidate_id": levelx_task_selection.source_window_identity_sha256(identity),
+                **identity,
+                "ego_id": identity["ego_track_id"],
+                "tracks": (path, hashlib.sha256(path.read_bytes()).hexdigest()),
+                "raw_window_sha256": levelx_task_selection.source_window_rows_sha256(identity, ego_rows),
+                "raw_window_row_count": len(raw_rows),
+            }
+            with self.assertRaisesRegex(batch_executor.PreflightError, "raw source-window hash mismatch"):
+                batch_executor._verify_tracks_and_raw_windows([row])
+
+    def test_round_rejects_duplicate_ego_frame_even_with_matching_full_crop_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "round_tracks.csv"
+            identity, _ego_rows, raw_rows = self._round_window_fixture(path)
+            duplicate = dict(raw_rows[10])
+            raw_rows.insert(11, duplicate)
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["trackId", "frame", "xCenter", "yCenter"])
+                writer.writeheader()
+                writer.writerows(raw_rows)
+            row = {
+                "candidate_id": levelx_task_selection.source_window_identity_sha256(identity),
+                **identity,
+                "ego_id": identity["ego_track_id"],
+                "tracks": (path, hashlib.sha256(path.read_bytes()).hexdigest()),
+                "raw_window_sha256": levelx_task_selection.source_window_rows_sha256(identity, raw_rows),
+                "raw_window_row_count": len(raw_rows),
+            }
+            with self.assertRaisesRegex(batch_executor.PreflightError, "duplicate or missing frame"):
                 batch_executor._verify_tracks_and_raw_windows([row])
 
     def test_launch_receipt_requires_exact_acceptance_and_single_worker(self) -> None:
