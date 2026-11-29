@@ -112,7 +112,8 @@ def cached_sha256(path: Path) -> str:
     return value
 
 
-def read_json(path: Path) -> dict[str, Any]:
+def read_json(path: Path | str) -> dict[str, Any]:
+    path = Path(path)
     value = json.loads(path.read_text())
     if not isinstance(value, dict):
         raise StageError(f"expected JSON object: {path}")

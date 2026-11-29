@@ -34,6 +34,12 @@ def actor(actor_id: int, x: float, *, expert: bool = False, path: float = 10.0, 
 
 
 class PhysicalReadinessTests(unittest.TestCase):
+    def test_read_json_normalizes_string_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bound_scene.json"
+            path.write_text('{"objects": []}\n')
+            self.assertEqual(stage.read_json(str(path)), {"objects": []})
+
     def test_measured_subthreshold_active_extra_is_retained_but_not_a_context_failure(self) -> None:
         audit = stage.assess_actor_context(
             {20}, [actor(20, 0), actor(46, 4, expert=False,
