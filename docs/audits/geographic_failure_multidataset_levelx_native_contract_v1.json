@@ -1,0 +1,136 @@
+{
+  "schema": "geotransfer-gap-levelx-native-evidence-contract-v1",
+  "contract_status": "prepared_offline_pending_parent_launch_signal",
+  "selection_status": "frozen_source_only_w4a_v2",
+  "scope": {
+    "datasets": [
+      {"dataset": "exid", "release": "2.1"},
+      {"dataset": "round", "release": "1.1"}
+    ],
+    "source_selection_sha256": "5ef16ee16c14718eb49db656066e638926c5ab6606f623b3f7cae80506e6609f",
+    "input_binding_sha256": "c0563437dd024ba56f6f51c7d5d86f0133fa133f18b8bc283c64cbf2e148d090",
+    "native_run_authorized": false,
+    "primary_controller_pair": {"ego": "expert", "traffic": "expert"},
+    "startup": "immediate",
+    "requested_observation_frames": 91,
+    "run_claims": {
+      "diagnostic_only": true,
+      "research_admission": "not_established",
+      "task_preservation": "not_assessed",
+      "driving_outcome_claim": "not_established"
+    }
+  },
+  "selection_policy": {
+    "native_included_if_launched": [
+      "exid:28:39:416",
+      "exid:70:268:2272",
+      "exid:83:56:1311",
+      "round:0:245:17605",
+      "round:0:239:17828",
+      "round:1:53:4070",
+      "round:1:197:19543"
+    ],
+    "retained_structural_negative_not_run": {
+      "identity": "exid:50:48:946",
+      "reason": "Source-directed route is unreachable and the ego footprint leaves supported highway lane polygons at samples 12-25; this is a source/map coverage negative, not a conversion or native technical failure."
+    },
+    "replacement_policy": "none; retain all fixed rows and their statuses",
+    "outcome_based_selection": false
+  },
+  "evidence_layers": [
+    {
+      "layer": "source_identity_geometry_and_physical",
+      "pre_native_status": "verified_from_pinned_w4a_receipts",
+      "required": [
+        "exact source file and both source map hashes",
+        "source track IDs, actor classes, dimensions and validity masks",
+        "source-only map registration, road subtype and directed route evidence",
+        "physical overlap and supported-lane coverage measurements, with moving and parked context separate"
+      ],
+      "interpretation": "Source and source-map measurements only; do not infer native loader fidelity or right-of-way."
+    },
+    {
+      "layer": "binary_identity_and_round_trip",
+      "pre_native_status": "verified_from_pinned_w4a_receipts_and_offline_binding",
+      "required": [
+        "binary SHA-256 unchanged from W4a conversion evidence",
+        "source object order equals binary object order by source ID",
+        "per-actor source and binary validity-mask hashes equal",
+        "source and binary indices, dimensions and class mapping retained"
+      ],
+      "interpretation": "Conversion parity does not establish simulator replay parity."
+    },
+    {
+      "layer": "native_expert_replay",
+      "pre_native_status": "not_run",
+      "required": [
+        "matrix run ledger and passed attempt with bound trace and verification files",
+        "episode worker code fingerprints and pinned runtime/BehaviorBench inputs",
+        "source-ID and binary-index equality on every observed frame",
+        "position, heading and velocity comparison against source-valid samples",
+        "missing-valid and premature-invalid presence accounting"
+      ],
+      "threshold_reference": "Preserve the existing validate_replay exact limits: maximum position error < 0.0001 m, maximum heading error < 0.0001 rad, zero missing source-valid samples, zero premature appearances, ego raw collision count 0 and ego raw off-road count 0. Report velocity as a measurement because this replay gate has no velocity threshold. A right-censored matrix trace cannot pass a full-window replay claim."
+    },
+    {
+      "layer": "actor_registration_and_lifecycle",
+      "pre_native_status": "not_run",
+      "required": [
+        "stable source ID to binary-index map and changing active slots kept separate",
+        "source-valid mask and native presence compared per actor and frame",
+        "late births observed at the source-valid boundary without premature presence",
+        "source exits observed without post-exit presence; gaps/re-entry recorded as separate generations"
+      ],
+      "threshold_reference": "Where the existing validate_spawn check applies, retain its limits unchanged: zero premature appearances, zero post-exit appearances, zero pre-entry events, and position, heading and velocity birth errors each < 0.01 in their existing units. A matrix trace does not contain native observations or reward components; those fields remain unavailable unless the existing validator is run through an explicit source-file interface."
+    },
+    {
+      "layer": "terminal_and_horizon",
+      "pre_native_status": "not_run",
+      "required": [
+        "record requested frames, observed frames, transitions, terminal reason and last ego lifecycle state",
+        "full horizon only when 91 observations are present and terminal reason is horizon",
+        "all earlier native terminal states labeled right-censored for remaining source exposure"
+      ],
+      "interpretation": "Do not infer success/failure from ego_removed, collision_state, or a partial source horizon; retain raw terminal facts."
+    },
+    {
+      "layer": "native_map_loader_and_route",
+      "pre_native_status": "not_assessed",
+      "required": [
+        "confirm native scene initializes with map_id 0 and one registered map",
+        "report any usable native lane/route readout separately from source-map connectivity"
+      ],
+      "interpretation": "Expert source replay does not exercise IDM lane routing. Source-map route checks are not evidence that the native map loader provides the same directed route."
+    },
+    {
+      "layer": "traffic_compatibility",
+      "pre_native_status": "not_assessed",
+      "required": [],
+      "interpretation": "Expert/Expert is recorded source replay, not a traffic interaction compatibility test. No IDM, PPO, SMART or policy outcome is part of this pilot."
+    }
+  ],
+  "terminal_labels": {
+    "complete_source_time_window": "observation_frames == 91, even if the terminal state is recorded on the last requested frame",
+    "full_horizon_episode": "observation_frames == 91 and terminal_reason == horizon",
+    "right_censored_before_source_end": "observation_frames < 91",
+    "terminal_facts_only": ["ego_removed", "ego_absent", "ego_collision", "ego_offroad"]
+  },
+  "runtime_pins_to_verify_in_each_authorized_run": {
+    "behaviorbench_commit": "805fe04c6977b60c41c92c31f1a5211fbd704f44",
+    "behaviorbench_clean": true,
+    "evaluation_ini_sha256": "afdf157a7b809e31700a49f977c46a7a4913c7e73546a5803d8635a9ae1f5e4e",
+    "runtime_source_digest_expected_by_existing_run_validator": "beedf8f1b0e9c490",
+    "runtime_binary_sha256": "captured_by_worker_when_authorized; no runtime build performed during preparation",
+    "max_numerical_threads": 1
+  },
+  "independent_dataset_decision": {
+    "exid": "Use only the three source-route-supported windows at sites 1, 4 and 6 for native feasibility. The site 2 off-ramp remains the explicit structural negative. Acceptance is dataset-specific and does not imply merges/exits or all highway subtypes are represented.",
+    "round": "Use all four selected crosswalk interactions across sites 1 and 2, including one pedestrian and one bicycle case per site. Acceptance is dataset-specific and does not establish roundabout-wide route or traffic-rule coverage.",
+    "common_requirements": [
+      "all run artifacts must validate and retain input/runtime pins",
+      "source/binary identity and applicable strict replay/lifecycle evidence must be complete or reported with exact censoring/unsupported status",
+      "native map-loader and traffic compatibility cannot be silently promoted from not_assessed",
+      "no source window is replaced based on native outcomes"
+    ]
+  }
+}
