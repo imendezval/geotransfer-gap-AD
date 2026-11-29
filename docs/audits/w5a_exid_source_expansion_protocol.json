@@ -169,6 +169,17 @@
       "source_status_values": ["source_eligible_primary", "source_eligible_reserve", "source_excluded"],
       "technical_status_value": "not_run_source_only"
     },
+    "primary_manifest": {
+      "path": "runs/geographic_failure_multidataset/exid_batch/candidate_manifest.json",
+      "top_level_shape": ["schema", "dataset_identity", "protocol", "source_census", "selection", "independence_receipt", "technical_status"],
+      "batch_labels": ["B1", "B2"],
+      "selection": "Contains `batches` with ordered rows for B1 and B2, a `primaries` concatenation in global one-based selection_rank order, and `reserves` in reserve_order. Every row includes its candidate evidence path and SHA-256.",
+      "related_receipts": {
+        "source_census": "runs/geographic_failure_multidataset/exid_batch/candidate_census.json",
+        "independence_receipt": "runs/geographic_failure_multidataset/exid_batch/independence_receipt.json",
+        "execution_receipt": "runs/geographic_failure_multidataset/exid_batch/receipt.json"
+      }
+    },
     "output_root": "runs/geographic_failure_multidataset/exid_batch"
   }
 }
