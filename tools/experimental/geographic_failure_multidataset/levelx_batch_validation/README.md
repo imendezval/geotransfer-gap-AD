@@ -68,4 +68,46 @@ PYTHONPATH=/home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geo
 
 The W4 runner enforces the pinned BehaviorBench/runtime and INI fingerprints, uses CPU-only, records 91 observations and 90 transitions, and reports source actor births/exits, invalid presence, missing valid actors, goal counter facts, and source-aligned pose support. The runner does not emit the standard LevelX offroad validator or establish task/research admission.
 
+## Physical and one-row native diagnostic stages
+
+`physical_native_stage.py` consumes the frozen source manifest, `batch_report.json`, and the exact `native_input_binding.json`. It checks manifest/report/binding identity and order, recomputes each selected raw source-window digest and ego-frame sequence from the pinned tracks CSV (rounD all crop actors; exiD the ego crop), rechecks pinned inputs once per unique path, and writes a new `physical_stage.json`; it does not convert candidates or execute native code. The selected tracks CSVs retain the existing 256 MiB per-recording / 2 GiB total and row-count caps. Rows remain in source manifest order, including conversion failures and candidates not started after a batch hard stop.
+
+The versioned physical rules reuse the W4 `audit_physical_source.py` oriented boxes, overlap penetration, polygon gap, and edge intersection functions. For vehicles, all valid 10 Hz oriented-box corners are tested against supported source road/bus-lane polygons; boundary contacts, ego/moving/parked coverage, actor classes, masks, dimensions, and imputation are reported separately. Any moving or ego overlap rejects physical eligibility. A small overlap between two stationary Expert actors remains blocked for external annotation review: penetration must be no more than three source-background pixels (`orthoPxToMeter * 12 * 3`) and the minimum ego box gap must be at least 3 m to qualify as reviewable. The tool never auto-accepts these overlaps. Without a source pixel scale, the review threshold is unavailable and the overlap remains blocked.
+
+The source task route rule and converter route to sample 85 are separate receipt fields. In particular, W5 mapped-entry rows are classified by the frozen incoming-to-core phase edge; a false whole-window start-to-last-sample route is retained as a route-scope limitation when that phase edge is present. The converter's goal lane is sample 85 and remains a separate native-scope gate. A row with an unreachable sample-85 goal is not eligible for this runner. Crosswalk co-presence checks only the designated target identity/class and emitted map feature; they do not certify right-of-way, yielding, or pedestrian/cyclist route dynamics.
+
+All converted actors, source masks, dimensions, and measured path/speed summaries are retained. Frozen named actors and actors in the selected full-moving-context set must be present. An additional active actor with measured source-window path below 1 m is retained as subthreshold context and does not by itself block the row; an unmeasured or >=1 m extra active actor blocks pending cohort/context review. This follows the frozen moving-track selection threshold and does not bypass source trajectory, mask, dimensions, physical, map, route, or native-fidelity gates. Parked Expert extras are reported separately.
+
+After the physical receipt is independently reviewed and the native lane is granted, `native` runs exactly one named candidate through the existing pinned W4 `continue_goal4` runner. It will not launch all 12 rows. The result reports active Expert replay slots, fixed 91-observation/90-transition clocks, birth/exit and source/native mask correspondence, per-frame source alignment, public settings, collision/offroad state, and provenance. The strict diagnostic fidelity limits are position error below `1e-4 m` and heading error below `1e-4 rad`; source-valid/native-absent and source-invalid/native-present counts must both be zero. Ego collision, offroad, removal, or stop state blocks the diagnostic status when resolved by source actor identity. A runner-wide nonzero terminal-flag transition aggregate is recorded but is not used as an ego clock gate, since it can reflect invalid/background actor lifecycles; the actual wrapper tick sequence and ego identity/lifecycle are checked directly. This full-horizon GOAL_CONTINUE runner uses the accepted termination-only diagnostic INI and is not the original evaluation matrix. The output remains diagnostic-only, with source task outcomes, policy observations/rewards, traffic compatibility, standard native offroad validation, and research admission unassessed.
+
+The offline stage tests are:
+
+```sh
+python -m unittest \
+  tools/experimental/geographic_failure_multidataset/levelx_batch_validation/test_batch_executor.py \
+  tools/experimental/geographic_failure_multidataset/levelx_batch_validation/test_physical_native_stage.py -v
+```
+
+For a reviewed future batch, run the physical stage with new output directory:
+
+```sh
+python tools/experimental/geographic_failure_multidataset/levelx_batch_validation/physical_native_stage.py physical \
+  --manifest /ACCEPTED/SOURCE/primary_batches.json \
+  --batch-report /ACCEPTED/BATCH/batch_report.json \
+  --binding /ACCEPTED/BATCH/native_input_binding.json \
+  --output /FRESH/PHYSICAL/STAGE
+```
+
+Only after physical review and external lane release, one diagnostic can be launched by exact source-window identity digest:
+
+```sh
+python tools/experimental/geographic_failure_multidataset/levelx_batch_validation/physical_native_stage.py native \
+  --manifest /ACCEPTED/SOURCE/primary_batches.json \
+  --batch-report /ACCEPTED/BATCH/batch_report.json \
+  --binding /ACCEPTED/BATCH/native_input_binding.json \
+  --physical-receipt /ACCEPTED/PHYSICAL/physical_stage.json \
+  --candidate-id <source_window_identity_sha256> \
+  --output /FRESH/NATIVE/DIAGNOSTIC
+```
+
 Once acceptance and launch have been granted, run records must be isolated by dataset and batch. Any conversion or native process failure is retained under its frozen candidate ID; it cannot trigger reserve substitution or reranking. A later technical executor stage must consume the existing LevelX converter and source-aligned native runner and report their output hashes, while leaving unsupported native offroad, pre-entry, or traffic claims explicit.
