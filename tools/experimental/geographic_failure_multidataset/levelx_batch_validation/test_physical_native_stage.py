@@ -231,6 +231,7 @@ class NativeRunnerSelectionTests(unittest.TestCase):
             manifest_sha = stage.sha256(manifest_path)
             binding = {"schema": "geotransfer-gap-w5-levelx-source-native-binding-v1",
                        "manifest_sha256": manifest_sha, "dataset": "round", "batch": "B1",
+                       "protocol_sha256": stage.sha256(stage.MAIN_PROJECT / "docs/protocols/geographic_failure_multidataset_round_w5_source_protocol_v1.md"),
                        "windows": binding_rows, "not_run": True}
             binding_path = root / "binding.json"
             binding_path.write_text(json.dumps(binding))
@@ -240,9 +241,26 @@ class NativeRunnerSelectionTests(unittest.TestCase):
                       "native_binding": {"path": str(binding_path), "sha256": stage.sha256(binding_path)}}
             report_path = root / "batch_report.json"
             report_path.write_text(json.dumps(report))
+            protocol_path = stage.MAIN_PROJECT / "docs/protocols/geographic_failure_multidataset_round_w5_source_protocol_v1.md"
+            policy = stage._executor_row_count_policy(
+                manifest_path, manifest, "round", manifest_sha, protocol_path,
+                binding["protocol_sha256"],
+            )
+            (root / "preflight.json").write_text(json.dumps({
+                "manifest_sha256": manifest_sha, "dataset": "round", "batch": "B1",
+                "input_integrity": {"protocol_path": str(protocol_path),
+                                    "protocol_sha256": binding["protocol_sha256"],
+                                    "track_row_count_policy": policy["policy"]},
+                "rows": [{"candidate_id": row["candidate_id"]} for row in attempts],
+                "gates": {"cohort_acceptance": "accepted_exact_manifest_batch",
+                          "explicit_launch": "authorized_exact_manifest_batch",
+                          "may_execute": True, "stage_scope": "source_conversion_only"},
+            }))
             with mock.patch.object(stage, "verify_raw_source_windows", return_value=[]):
                 checked = stage.verify_stage_inputs(manifest_path, report_path, binding_path)
             self.assertEqual(len(checked["rows"]), 12)
+            self.assertEqual(checked["source_resource_cap_policy"]["effective_caps"]["per_recording_rows"], 600_000)
+            self.assertEqual(checked["source_resource_cap_policy"]["effective_caps"]["total_rows"], 6_000_000)
             binding_rows.reverse()
             binding_path.write_text(json.dumps(binding))
             report["native_binding"]["sha256"] = stage.sha256(binding_path)
@@ -250,6 +268,95 @@ class NativeRunnerSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(stage.StageError, "ordered successful-conversion subsequence"):
                 with mock.patch.object(stage, "verify_raw_source_windows", return_value=[]):
                     stage.verify_stage_inputs(manifest_path, report_path, binding_path)
+
+
+class ExecutorResourcePolicyTests(unittest.TestCase):
+    def test_exid_v4_caps_come_from_the_pinned_executor_preflight_policy(self) -> None:
+        manifest_path = stage.MAIN_PROJECT / "runs/geographic_failure_multidataset/exid_batch_v4/candidate_manifest.json"
+        if not manifest_path.is_file():
+            self.skipTest("accepted exiD v4 source packet is not mounted")
+        manifest = stage.read_json(manifest_path)
+        protocol_path = stage.MAIN_PROJECT / "docs/audits/w5a_exid_source_expansion_protocol_v4.json"
+        policy = stage._executor_row_count_policy(
+            manifest_path, manifest, "exid", stage.sha256(manifest_path), protocol_path,
+            stage.sha256(protocol_path),
+        )
+        self.assertEqual(policy["policy"]["contract"], "exid_w5a_v4_exact_manifest_protocol")
+        self.assertEqual(policy["effective_caps"]["per_recording_rows"], 1_250_000)
+        self.assertEqual(policy["effective_caps"]["total_rows"], 9_000_000)
+        self.assertEqual(policy["policy"]["selected_row_count_preflight"]["sha256"],
+                         "f3a9d8c9558c883bee3e8352e0f494875348b0e78a93330c2d67242891926ec8")
+
+
+class ExidV4RouteEvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.manifest_path = stage.MAIN_PROJECT / "runs/geographic_failure_multidataset/exid_batch_v4/candidate_manifest.json"
+        cls.binding_path = stage.MAIN_PROJECT / "runs/geographic_failure_multidataset/levelx_batch_validation/exid_B1_conversion_v1/native_input_binding.json"
+        if not cls.manifest_path.is_file() or not cls.binding_path.is_file():
+            raise unittest.SkipTest("accepted exiD v4 conversion artifacts are not mounted")
+        cls.manifest = stage.read_json(cls.manifest_path)
+        cls.rows = cls.manifest["selection"]["batches"]["B1"]
+        binding = stage.read_json(cls.binding_path)
+        cls.bindings = {row["source_task_identity_sha256"]: row for row in binding["windows"]}
+        cls.edges_by_map: dict[str, dict[int, set[int]]] = {}
+
+    @classmethod
+    def _lane_edges(cls, manifest_row: dict) -> dict[int, set[int]]:
+        binding_row = cls.bindings[manifest_row["candidate_id"]]
+        map_path = binding_row["files"]["source_lanelet2"]["path"]
+        if map_path not in cls.edges_by_map:
+            scene = stage.read_json(binding_row["files"]["scene_json"]["path"])
+            validation = stage.read_json(binding_row["files"]["validation_json"]["path"])
+            meta = stage._recording_meta(Path(binding_row["files"]["recording_meta_csv"]["path"]))
+            support = stage._map_support(binding_row, validation, scene, meta)
+            cls.edges_by_map[map_path] = support["lane_edges"]
+        return cls.edges_by_map[map_path]
+
+    def test_real_b1_source_route_evidence_is_bound_to_converted_map(self) -> None:
+        self.assertEqual(len(self.rows), 12)
+        statuses = {"longitudinal_following": 0, "lane_change_interaction": 0}
+        for row in self.rows:
+            route = stage.source_route_rule(row, "exid", self._lane_edges(row), set(), {})
+            statuses[row["task_family"]] += 1
+            self.assertTrue(route["source_phase_supported_by_frozen_catalog"], row["candidate_id"])
+            self.assertTrue(route["source_family_route_rule_supported"], row["candidate_id"])
+            self.assertTrue(route["source_eligibility_evidence_sha256"], row["candidate_id"])
+            if row["task_family"] == "longitudinal_following":
+                self.assertEqual(route["required_rule_status"], "supported_exid_v4_longitudinal_following")
+                self.assertTrue(route["source_whole_window_directed_graph_reachable"])
+            else:
+                self.assertEqual(row["task_family"], "lane_change_interaction")
+                self.assertEqual(route["required_rule_status"], "supported_exid_v4_lane_change_interaction")
+                self.assertFalse(route["source_whole_window_directed_graph_reachable"])
+                self.assertTrue(route["phase_edge"]["dashed_lateral"])
+        self.assertEqual(statuses, {"longitudinal_following": 10, "lane_change_interaction": 2})
+
+    def test_missing_unpinned_and_map_invalid_route_evidence_stays_blocked(self) -> None:
+        row = next(row for row in self.rows if row["task_family"] == "longitudinal_following"
+                   and row["source_eligibility_evidence"]["source_gate_measurements"]["route_support"]["transitions"])
+        edges = self._lane_edges(row)
+        missing = dict(row)
+        missing.pop("source_eligibility_evidence")
+        self.assertFalse(stage.source_route_rule(missing, "exid", edges, set(), {})[
+            "source_family_route_rule_supported"])
+
+        unpinned = dict(row)
+        unpinned["candidate_evidence_sha256"] = "0" * 64
+        self.assertFalse(stage.source_route_rule(unpinned, "exid", edges, set(), {})[
+            "source_family_route_rule_supported"])
+
+        invalid = json.loads(json.dumps(row))
+        transition = invalid["source_eligibility_evidence"]["source_gate_measurements"]["route_support"]["transitions"][0]
+        transition["to"] = 2**31 - 1
+        self.assertFalse(stage.source_route_rule(invalid, "exid", edges, set(), {})[
+            "source_family_route_rule_supported"])
+
+        lane_change = next(row for row in self.rows if row["task_family"] == "lane_change_interaction")
+        lateral_as_following = json.loads(json.dumps(lane_change))
+        lateral_as_following["task_family"] = "longitudinal_following"
+        self.assertFalse(stage.source_route_rule(lateral_as_following, "exid", self._lane_edges(lane_change), set(), {})[
+            "source_family_route_rule_supported"])
 
     def test_round_raw_window_hash_binds_all_crop_actors_and_exact_ego_frames(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
