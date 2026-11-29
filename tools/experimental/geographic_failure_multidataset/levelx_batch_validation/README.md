@@ -1,5 +1,18 @@
 # W5 shared LevelX batch preflight
 
+## Pinned replay revisions
+
+**W5 batch replay is revision-bound.** Use a clean worktree at `197c286a7ccc711548172c7c1f28ae6a510b57a1` for the accepted exiD v4 executor and physical-stage v3/capture. The earlier exiD executor/preflight snapshot is `09a7680614bd6919ea5b0c4d33ce682b0537c1c3`; use it only when reproducing records pinned to that snapshot. For accepted rounD B1 source/native evidence, use `054eaa46b694ba2edb2a5ba4df2b7b61b5a7b952` or the exact revision named by its receipt. The accepted full-window source-row hashing correction is integrated at `b776c0e84d10c20e27202886f9914679e2f142b8` (source correction `7ff58c6068f5905970f6b463f98488791d33b829`). Preserve each frozen manifest, protocol, gate, and prior output during replay.
+
+The current LevelX conversion entry point for new work is `python -m geotransfer_gap.conversion.levelx_pipeline_v1`. The executor commands below describe the archived W5 tools; run each from the corresponding clean worktree so the recorded producer and input fingerprints remain reproducible.
+
+```sh
+git worktree add --detach /FRESH/WORKTREE/exid-w5 197c286a7ccc711548172c7c1f28ae6a510b57a1
+git worktree add --detach /FRESH/WORKTREE/exid-w5-initial 09a7680614bd6919ea5b0c4d33ce682b0537c1c3
+git worktree add --detach /FRESH/WORKTREE/round-w5 054eaa46b694ba2edb2a5ba4df2b7b61b5a7b952
+git worktree add --detach /FRESH/WORKTREE/round-w5-rowhash-fix b776c0e84d10c20e27202886f9914679e2f142b8
+```
+
 This tool is the narrow frozen-batch boundary for the exiD and rounD W5 catalogs. It reads only one explicitly named 12-primary batch. It refuses reserves, changed order, duplicate IDs, repeated recording/context actors, non-226-frame windows, unpinned source inputs, or changed conversion producers. It never treats preflight or process completion as a technical pass.
 
 `preflight` writes a new output directory and a machine receipt with separate technical stage fields. It does not convert candidates. `convert-source` is the only execution subcommand: it requires both a reviewer acceptance receipt bound to the exact manifest/protocol/candidate order and a separate explicit launch receipt with `stage_scope: source_conversion_only`. It serially invokes the existing LevelX converter for the accepted 12 rows, preserves failed and partial attempts, and emits a source-bound native input binding. There is no native launch subcommand in this milestone; the later native lane must be separately granted.
