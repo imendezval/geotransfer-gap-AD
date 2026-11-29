@@ -1,0 +1,144 @@
+{
+  "schema": "geotransfer-gap-w5a-exid-source-discovery-v1",
+  "status": "preregistered_source_only",
+  "dataset": {
+    "name": "exid",
+    "release": "2.1",
+    "site_ids": [0, 1, 2, 3, 4, 5, 6],
+    "source_subtree": "data/levelxdata/exiD-dataset-v2.1",
+    "source_is_read_only": true,
+    "w4_completion_receipt": "runs/geographic_failure_multidataset/levelx_native_pilot/reports/exid_native_completion_v1.json",
+    "w4_completion_receipt_sha256": "6279a52c495c5bd489c7d40fd690a70e3ef5a739566a32406ee7a7e825945a1b"
+  },
+  "resource_budget": {
+    "max_recordings": 21,
+    "max_recordings_per_site": 3,
+    "max_track_csv_bytes_per_recording": 268435456,
+    "max_track_csv_bytes_total": 2147483648,
+    "max_track_rows_per_recording": 600000,
+    "max_track_rows_total": 6000000,
+    "max_worker_processes": 1,
+    "max_numeric_threads": 1,
+    "no_native_or_model_execution": true,
+    "over_budget_behavior": "Stop before opening a selected recording that would exceed a cap; do not replace it with a different recording. Report the exact completed prefix and source shortfall."
+  },
+  "recording_inventory_and_order": {
+    "inventory": "Enumerate every exiD v2.1 *_recordingMeta.csv file, verify its recording ID equals the two-digit filename, group by locationId, sort each site by numeric recording ID.",
+    "recording_selection": "For each nonempty site choose up to three distinct IDs at sorted indices 0, floor((n-1)/2), and n-1; deduplicate indices. This yields first, lower-middle, and last inventory positions without examining trajectory rows.",
+    "processing_order": "Round-robin by selected rank (first, middle, last), then numeric site ID, then numeric recording ID. Process a selected recording only as a whole."
+  },
+  "source_task_unit": {
+    "unit": "one exiD source vehicle track and one first eligible 10-second source phase in one recording",
+    "source_rate_hz": 25,
+    "output_phase_samples": 101,
+    "output_phase_rate_hz": 10,
+    "output_sampling": "Use the accepted LevelXSource and inD interpolate_actor path on source frame coordinates start + 2.5*k, k=0..100. Preserve the exact raw 25 Hz phase rows separately.",
+    "phase_window": "251 inclusive source frames. Event phases place the event frame at offset 50; non-event control/following phases begin at the earliest eligible frame.",
+    "one_phase_rule": "Keep only the earliest eligible full phase per ego source track. If events share a frame, precedence is leader_braking, leader_stop, entry_merge, exit, lane_change_interaction, longitudinal_following, uncontested_control. Never select an alternative window for that ego track in this milestone.",
+    "identity_namespace": "exid-v2.1:w5a:<recording>:<ego-track>:<family>:<first-frame>"
+  },
+  "families": [
+    {
+      "id": "uncontested_control",
+      "target_per_batch": 2,
+      "definition": "A full 251-frame ego phase with one mapped, direction-consistent highway lanelet path; no lanelet transition, laneChange flag, leadId relation, leader braking/stop phase, explicit entry/exit/ramp event, or moving context vehicle/VRU meeting the protocol context mask. This is a source screen, not a safety claim."
+    },
+    {
+      "id": "longitudinal_following",
+      "target_per_batch": 2,
+      "definition": "The source leadId identifies the same nonnegative vehicle track on at least 80% of the phase; leadDHW is finite and 5–60 m on at least 80%; source lanelet assignments are either equal or connected by the map's directed successor graph on at least 95% of jointly valid frames."
+    },
+    {
+      "id": "leader_braking",
+      "target_per_batch": 2,
+      "definition": "A longitudinal_following phase in which that identified leader has source lonAcceleration <= -1.0 m/s^2 on at least 13 consecutive frames and its source lonVelocity falls by at least 1.5 m/s over the same 13-frame interval. The ego-leader identity and mapped directed relationship must hold throughout the event interval."
+    },
+    {
+      "id": "leader_stop",
+      "target_per_batch": 1,
+      "definition": "A longitudinal_following phase in which the identified leader has source abs(lonVelocity) <= 0.5 m/s for at least 25 consecutive frames and had abs(lonVelocity) >= 3.0 m/s during the preceding 25 valid frames."
+    },
+    {
+      "id": "entry_merge",
+      "target_per_batch": 2,
+      "definition": "An observed ego lanelet transition into a highway lane along an explicit map directed connection from a lanelet whose Lanelet2 source tags identify a ramp/entry/on-ramp, plus a distinct source vehicle simultaneously assigned to the destination lanelet or its directed successor within 50 m longitudinal distance for at least 5 frames. If map tags/topology do not support this definition, count the opportunity as unsupported; do not infer it from proximity."
+    },
+    {
+      "id": "exit",
+      "target_per_batch": 1,
+      "definition": "An observed ego lanelet transition from a highway lane into a lanelet whose Lanelet2 source tags identify an exit/off-ramp, along the explicit directed map connection. Preserve source actor IDs and the event phase. If those semantics/topology are absent, count unsupported rather than relabeling."
+    },
+    {
+      "id": "lane_change_interaction",
+      "target_per_batch": 2,
+      "definition": "A source laneChange event and laneletId transition across a directly shared same-direction dashed Lanelet2 boundary, plus a distinct target-lane vehicle with temporally overlapping source samples and projected longitudinal separation <= 50 m for at least 5 frames. Proximity alone is insufficient."
+    }
+  ],
+  "map_and_source_preflights": {
+    "map_scope": "For every selected site, read the pinned LevelXSource Lanelet2 and OpenDRIVE pair. Reuse LevelXSource.report_context and make_roads with the exiD highway subtype and UTM zone 32. No native map loader is called.",
+    "registration_limit_m": 0.5,
+    "per_phase_lane_support": "At least 95% of 101 interpolated ego centers must have a source laneletId present in the selected site map, be within lane width/2 + 1.0 m of that lanelet centerline, and have heading error <= 20 degrees from lane direction.",
+    "route_support": "All observed laneletId transitions in a selected phase must be explicit directed successors, or for lane-change_interaction the exact dashed same-direction shared-boundary relation. Keep route and lateral-change edges distinct.",
+    "actor_integrity": "Ego and designated interaction actors require finite continuous source positions/headings/velocities, positive raw source length and width, exact frame identities, and no missing source frame within the phase. Use the existing LevelXSource and inD interpolation implementation."
+  },
+  "moving_context_and_independence": {
+    "moving_context_track": "A distinct source vehicle or VRU with abs(planar speed) > 0.5 m/s and simultaneous center distance <= 50 m from the ego at >=5 source frames in the 251-frame phase. Include the designated leader/interaction actor whether or not it meets the general context threshold.",
+    "time_separation": "Within one recording, any two selected phases must be separated by at least 250 source frames (10 seconds) between the earlier phase end and the later phase start.",
+    "track_separation": "Within one recording, selected phases may share neither an ego ID nor any moving-context actor ID; each candidate stores all IDs and raw window hashes used for this check.",
+    "whole_cohort_receipt": "Evaluate every unordered pair among B1 and B2 primaries, record both temporal gap and context/ego track intersections, and require zero conflicts. Do not weaken either condition to reach 24."
+  },
+  "source_exclusions": [
+    "recording metadata missing, duplicate, ID mismatch, or unsupported frame rate",
+    "selected source file absent, malformed, over byte/row cap, or recordingId mismatch",
+    "unsupported source actor class, nonpositive ego/task-actor dimensions, nonfinite required values, duplicate or missing source frames",
+    "no full 251-frame phase or fewer than 101 valid outputs from the accepted interpolation path",
+    "missing/unmatched laneletId, map registration delta above 0.5 m, or phase lane/heading support below 95 percent",
+    "following/braking/stop relation lacks source leadId and mapped directed support",
+    "entry/exit/ramp/lane-change semantics lack explicit source topology and actor evidence",
+    "context actor or raw phase identity cannot be reconstructed and hash-bound"
+  ],
+  "scoring_and_selection": {
+    "family_quota_per_batch": {
+      "uncontested_control": 2,
+      "longitudinal_following": 2,
+      "leader_braking": 2,
+      "leader_stop": 1,
+      "entry_merge": 2,
+      "exit": 1,
+      "lane_change_interaction": 2
+    },
+    "within_family_score_order": [
+      "descending valid phase fraction",
+      "descending mapped lane support fraction",
+      "descending family evidence fraction/run duration",
+      "descending source event strength where defined",
+      "ascending SHA-256 of canonical source-window identity and raw rows"
+    ],
+    "diversity_choice": "Among currently eligible candidates for a quota slot, choose the candidate minimizing (primary count at site, primary count at recording, negative family score tuple, numeric site, numeric recording, ego source ID, first source frame, stable identity SHA). Enforce no more than two cohort primaries per selected recording and four per site.",
+    "batch_order": "Select B1 before B2; apply each family's quota in the listed protocol order. B1 and B2 share one cap and independence ledger.",
+    "source_shortfall_fallback_order": ["longitudinal_following", "uncontested_control", "leader_braking", "leader_stop", "lane_change_interaction", "entry_merge", "exit"],
+    "fallback_rule": "Only after family quotas are exhausted, fill vacant slots up to 12 per batch from remaining eligible candidates in the fixed fallback order, respecting all site/recording/time/context limits and preserving the next batch's unfilled family quota candidates when available. Report any remaining shortfall exactly.",
+    "primary_target": 24,
+    "batch_target": 12,
+    "reserve_order": "After primaries, emit every remaining eligible source candidate in fixed fallback-family, score, site, recording, ego, frame, identity-hash order. Mark independence conflicts with the frozen primary cohort. Reserves are not replacements in this milestone; no technical-stage result can consume or reorder them.",
+    "no_outcome_reselection": true
+  },
+  "hashes_and_outputs": {
+    "bind": [
+      "dataset LICENSE and release/changelog metadata",
+      "all recording metadata used for the inventory and selected recording metadata/tracksMeta/tracks CSVs",
+      "selected-site Lanelet2 and OpenDRIVE maps",
+      "LevelXSource, existing inD interpolation, Lanelet map builder and route/lane-change preflight source files",
+      "accepted W4 exiD completion receipt and its three native-map receipts"
+    ],
+    "machine_outputs": [
+      "recording inventory and selected recording order",
+      "per-site/per-recording/per-family discovery census and exclusion taxonomy",
+      "all source candidates with phase, actor IDs, masks and raw-window/context hashes",
+      "ordered B1/B2 primaries and reserve order",
+      "whole-cohort pairwise independence receipt",
+      "execution/resource and input/output hash receipt"
+    ],
+    "output_root": "runs/geographic_failure_multidataset/exid_batch"
+  }
+}
