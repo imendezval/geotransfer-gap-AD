@@ -56,6 +56,13 @@ MAX_TRACK_CSV_BYTES_PER_RECORDING = 256 * 1024 * 1024
 MAX_TRACK_CSV_BYTES_TOTAL = 2 * 1024 * 1024 * 1024
 MAX_TRACK_ROWS_PER_RECORDING = 600_000
 MAX_TRACK_ROWS_TOTAL = 6_000_000
+EXID_V4_PROTOCOL_RELATIVE_PATH = Path("docs/audits/w5a_exid_source_expansion_protocol_v4.json")
+EXID_V4_PROTOCOL_SHA256 = "bd6974d060a226b7dc20a9772b6f0a4606cb9f3fcfa326d693d5922886ae2e07"
+EXID_V4_MANIFEST_RELATIVE_PATH = Path("runs/geographic_failure_multidataset/exid_batch_v4/candidate_manifest.json")
+EXID_V4_MANIFEST_SHA256 = "fb8430418aa60ef897bcef1bb5117ffbb99b829463658ff4c19718a572466759"
+EXID_V4_ROW_COUNT_PREFLIGHT_SHA256 = "f3a9d8c9558c883bee3e8352e0f494875348b0e78a93330c2d67242891926ec8"
+EXID_V4_MAX_TRACK_ROWS_PER_RECORDING = 1_250_000
+EXID_V4_MAX_TRACK_ROWS_TOTAL = 9_000_000
 W4_PRODUCERS = {
     "converter": "443c318e72d45a12da8da104a08a72ec8d7fd88244c725d9b63b4dfc4845afc6",
     "source_adapter": "739c15673ee5d1a052aeda89392394185347f68f1278167e1de466744c154040",
@@ -116,6 +123,144 @@ def resolve_input_path(value: str, base: Path) -> Path:
     if repo_relative.exists():
         return repo_relative
     return (base / path).resolve()
+
+
+def _track_row_count_policy(dataset: str, manifest_sha256: str,
+                            protocol_sha256: str | None) -> dict[str, Any]:
+    """Keep legacy row caps unless this is the exact accepted exiD v4 packet."""
+    claims_v4 = (
+        manifest_sha256 == EXID_V4_MANIFEST_SHA256
+        or protocol_sha256 == EXID_V4_PROTOCOL_SHA256
+    )
+    if not claims_v4:
+        return {
+            "contract": "existing_dataset_row_caps",
+            "per_recording": MAX_TRACK_ROWS_PER_RECORDING,
+            "total": MAX_TRACK_ROWS_TOTAL,
+        }
+    if (
+        dataset != "exid"
+        or manifest_sha256 != EXID_V4_MANIFEST_SHA256
+        or protocol_sha256 != EXID_V4_PROTOCOL_SHA256
+    ):
+        raise PreflightError(
+            "expanded exiD row caps require the exact v4 manifest and protocol hashes"
+        )
+    return {
+        "contract": "exid_w5a_v4_exact_manifest_protocol",
+        "manifest_sha256": EXID_V4_MANIFEST_SHA256,
+        "protocol_sha256": EXID_V4_PROTOCOL_SHA256,
+        "per_recording": EXID_V4_MAX_TRACK_ROWS_PER_RECORDING,
+        "total": EXID_V4_MAX_TRACK_ROWS_TOTAL,
+    }
+
+
+def _validate_exid_v4_row_count_pins(
+    protocol_pin: dict[str, Any], manifest_pin: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate the protocol and manifest's distinct schemas for one row receipt."""
+    shared = {
+        "path": "runs/geographic_failure_multidataset/exid_batch_v2_preflight/selected_row_counts.json",
+        "sha256": EXID_V4_ROW_COUNT_PREFLIGHT_SHA256,
+        "selected_count": 21,
+    }
+    protocol_expected = {
+        **shared,
+        "track_csv_total_logical_rows": 6_760_945,
+        "max_track_csv_logical_rows": 924_938,
+        "csv_record_and_physical_line_counts_all_match": True,
+    }
+    manifest_expected = {
+        **shared,
+        "total_logical_rows": 6_760_945,
+        "max_rows_per_recording": 924_938,
+    }
+    if any(protocol_pin.get(key) != value for key, value in protocol_expected.items()):
+        raise PreflightError("exiD v4 protocol no longer pins the reviewed structural row-count receipt")
+    if any(manifest_pin.get(key) != value for key, value in manifest_expected.items()):
+        raise PreflightError("exiD v4 manifest does not bind the protocol's structural row-count receipt")
+    return {
+        "path": shared["path"],
+        "sha256": shared["sha256"],
+        "selected_count": shared["selected_count"],
+        "total_logical_rows": manifest_expected["total_logical_rows"],
+        "max_rows_per_recording": manifest_expected["max_rows_per_recording"],
+    }
+
+
+def _bind_exid_v4_row_budget(
+    manifest: dict[str, Any], manifest_path: Path, protocol_path: Path,
+    row_count_policy: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate v4's signed resource declaration and its structural row receipt."""
+    if row_count_policy.get("contract") != "exid_w5a_v4_exact_manifest_protocol":
+        return row_count_policy
+    expected_manifest_path = (MAIN_PROJECT / EXID_V4_MANIFEST_RELATIVE_PATH).resolve()
+    expected_protocol_path = (MAIN_PROJECT / EXID_V4_PROTOCOL_RELATIVE_PATH).resolve()
+    if manifest_path.resolve() != expected_manifest_path:
+        raise PreflightError("exiD v4 row caps are only available for the frozen manifest path")
+    if protocol_path.resolve() != expected_protocol_path:
+        raise PreflightError("exiD v4 row caps are only available for the frozen protocol path")
+    if digest(protocol_path) != EXID_V4_PROTOCOL_SHA256:
+        raise PreflightError("exiD v4 source protocol hash changed")
+
+    protocol = read_json(protocol_path)
+    budget = protocol.get("resource_budget", {})
+    expected_values = {
+        "max_track_csv_bytes_per_recording": MAX_TRACK_CSV_BYTES_PER_RECORDING,
+        "max_track_csv_bytes_total": MAX_TRACK_CSV_BYTES_TOTAL,
+        "max_track_rows_per_recording": EXID_V4_MAX_TRACK_ROWS_PER_RECORDING,
+        "max_track_rows_total": EXID_V4_MAX_TRACK_ROWS_TOTAL,
+    }
+    if any(budget.get(key) != value for key, value in expected_values.items()):
+        raise PreflightError("exiD v4 protocol resource limits differ from the reviewed budget")
+    if budget.get("no_native_or_model_execution") is not True:
+        raise PreflightError("exiD v4 resource protocol does not preserve source-only scope")
+
+    protocol_pin = manifest.get("protocol", {})
+    if (
+        manifest.get("schema") != "geotransfer-gap-w5a-exid-candidate-manifest-v1"
+        or manifest.get("dataset_identity", {}).get("dataset") != "exid"
+        or str(manifest.get("dataset_identity", {}).get("version")) != "2.1"
+        or protocol_pin.get("path") != EXID_V4_PROTOCOL_RELATIVE_PATH.as_posix()
+        or protocol_pin.get("sha256") != EXID_V4_PROTOCOL_SHA256
+        or manifest.get("technical_status") != "not_run_source_only"
+    ):
+        raise PreflightError("exiD v4 manifest identity/protocol binding is invalid")
+    selection = manifest.get("selection", {})
+    if selection.get("source_scan_status") != "complete" or selection.get("no_outcome_reselection") is not True:
+        raise PreflightError("exiD v4 selection is incomplete or outcome-dependent")
+
+    expected_row_preflight = _validate_exid_v4_row_count_pins(
+        budget.get("selected_row_count_preflight", {}),
+        manifest.get("selected_row_count_preflight", {}),
+    )
+    row_preflight = budget["selected_row_count_preflight"]
+    row_preflight_path = resolve_input_path(row_preflight["path"], manifest_path.parent)
+    require_digest(row_preflight_path, EXID_V4_ROW_COUNT_PREFLIGHT_SHA256,
+                   "exiD v4 selected row-count preflight")
+    row_receipt = read_json(row_preflight_path)
+    summary = row_receipt.get("summary", {})
+    if (
+        row_receipt.get("schema") != "geotransfer-gap-w5a-exid-selected-row-count-preflight-v1"
+        or row_receipt.get("status") != "structural_row_count_only_no_candidate_discovery"
+        or row_receipt.get("selected_count") != expected_row_preflight["selected_count"]
+        or summary.get("track_csv_total_logical_rows") != expected_row_preflight["total_logical_rows"]
+        or summary.get("max_track_csv_logical_rows") != expected_row_preflight["max_rows_per_recording"]
+        or summary.get("csv_record_and_physical_line_counts_all_match") is not True
+    ):
+        raise PreflightError("exiD v4 selected row-count receipt failed its structural-only contract")
+    return {
+        **row_count_policy,
+        "selected_row_count_preflight": {
+            "path": str(row_preflight_path),
+            "sha256": EXID_V4_ROW_COUNT_PREFLIGHT_SHA256,
+            "selected_count": expected_row_preflight["selected_count"],
+            "total_logical_rows": expected_row_preflight["total_logical_rows"],
+            "max_rows_per_recording": expected_row_preflight["max_rows_per_recording"],
+            "status": row_receipt["status"],
+        },
+    }
 
 
 def verify_producers() -> dict[str, dict[str, str]]:
@@ -462,7 +607,11 @@ class _HashingTextLines:
             yield line
 
 
-def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _verify_tracks_and_raw_windows(
+    rows: list[dict[str, Any]],
+    max_rows_per_recording: int = MAX_TRACK_ROWS_PER_RECORDING,
+    max_rows_total: int = MAX_TRACK_ROWS_TOTAL,
+) -> list[dict[str, Any]]:
     by_path: dict[str, list[dict[str, Any]]] = {}
     expected_hash: dict[str, str] = {}
     for row in rows:
@@ -495,7 +644,7 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
                 raise PreflightError(f"tracks CSV lacks trackId/frame columns: {path}")
             for source_row in reader:
                 csv_data_rows += 1
-                if csv_data_rows > MAX_TRACK_ROWS_PER_RECORDING:
+                if csv_data_rows > max_rows_per_recording:
                     raise PreflightError(f"tracks CSV exceeds per-recording row cap: {path}")
                 try:
                     actor = int(source_row["trackId"])
@@ -515,7 +664,7 @@ def _verify_tracks_and_raw_windows(rows: list[dict[str, Any]]) -> list[dict[str,
                         ego_rows[row["candidate_id"]].append(source_row)
         actual_sha = line_source.hasher.hexdigest()
         total_rows += csv_data_rows
-        if total_rows > MAX_TRACK_ROWS_TOTAL:
+        if total_rows > max_rows_total:
             raise PreflightError("selected tracks CSVs exceed total row cap")
         if actual_sha != expected_hash[key]:
             raise PreflightError(f"tracks CSV SHA-256 mismatch: {path}")
@@ -608,11 +757,19 @@ def _manifest_pin(value: Any, base: Path, name: str) -> tuple[Path, str] | None:
     return None
 
 
-def verify_batch_files(rows: list[dict[str, Any]], protocol_path: Path, expected_protocol_sha: str | None,
-                       sidecars: list[tuple[str, Path, str]] | None = None) -> dict[str, Any]:
+def verify_batch_files(
+    rows: list[dict[str, Any]], protocol_path: Path, expected_protocol_sha: str | None,
+    sidecars: list[tuple[str, Path, str]] | None = None,
+    row_count_policy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     protocol_digest = digest(protocol_path)
     if expected_protocol_sha and protocol_digest != expected_protocol_sha:
         raise PreflightError("catalog protocol receipt hash mismatch")
+    row_count_policy = row_count_policy or {
+        "contract": "existing_dataset_row_caps",
+        "per_recording": MAX_TRACK_ROWS_PER_RECORDING,
+        "total": MAX_TRACK_ROWS_TOTAL,
+    }
     checks = []
     source_paths: dict[str, tuple[Path, str, str]] = {}
     for row in rows:
@@ -625,7 +782,11 @@ def verify_batch_files(rows: list[dict[str, Any]], protocol_path: Path, expected
             if prior and prior[1] != expected:
                 raise PreflightError(f"same source path has conflicting pinned hashes: {path}")
             source_paths[key] = (path, expected, name)
-    track_checks = _verify_tracks_and_raw_windows(rows)
+    track_checks = _verify_tracks_and_raw_windows(
+        rows,
+        max_rows_per_recording=int(row_count_policy["per_recording"]),
+        max_rows_total=int(row_count_policy["total"]),
+    )
     for path, expected, name in source_paths.values():
         if name == "tracks":
             continue
@@ -636,7 +797,13 @@ def verify_batch_files(rows: list[dict[str, Any]], protocol_path: Path, expected
     for name, path, expected in sidecars or []:
         checks.append({"path": str(path), "role": name,
                        "sha256": require_digest(path, expected, name)})
+    row_preflight = row_count_policy.get("selected_row_count_preflight")
+    if row_preflight:
+        checks.append({"path": row_preflight["path"], "role": "exid_v4_selected_row_count_preflight",
+                       "sha256": require_digest(Path(row_preflight["path"]), row_preflight["sha256"],
+                                                "exiD v4 selected row-count preflight")})
     return {"protocol_path": str(protocol_path), "protocol_sha256": protocol_digest,
+            "track_row_count_policy": row_count_policy,
             "unique_source_and_evidence_files_checked": len(checks), "files": checks}
 
 
@@ -1015,6 +1182,10 @@ def preflight_manifest(args: argparse.Namespace) -> dict[str, Any]:
         scan_receipt = verify_round_scan_receipt(args, manifest, manifest_sha)
     if protocol_pin and protocol_pin[0] != protocol_path:
         raise PreflightError("supplied protocol path differs from manifest protocol pin")
+    row_count_policy = _track_row_count_policy(args.dataset, manifest_sha, protocol_expected)
+    row_count_policy = _bind_exid_v4_row_budget(
+        manifest, manifest_path, protocol_path, row_count_policy
+    )
     sidecars = []
     for name in ("source_census", "independence_receipt"):
         pin = _manifest_pin(manifest.get(name), manifest_path.parent, name)
@@ -1058,11 +1229,13 @@ def preflight_manifest(args: argparse.Namespace) -> dict[str, Any]:
             if len(pair) != 2 or not pair.issubset(ids) or pair in pair_ids:
                 raise PreflightError("rounD pairwise independence receipt identity coverage is invalid")
             pair_ids.add(pair)
-    file_receipt = verify_batch_files(rows, protocol_path, protocol_expected, sidecars)
+    file_receipt = verify_batch_files(
+        rows, protocol_path, protocol_expected, sidecars, row_count_policy
+    )
     producer_receipt = verify_producers()
     recording_bindings = _verify_recording_and_map_bindings(rows)
     native_contract = verify_native_diagnostic_contract()
-    catalog_receipts = validate_exid_receipts(manifest, sidecars, protocol_expected) if args.dataset == "exid" else scan_receipt
+    catalog_receipts = verify_exid_receipts(manifest, sidecars, protocol_expected) if args.dataset == "exid" else scan_receipt
     acceptance = gate_receipts(args.acceptance.resolve() if args.acceptance else None,
                                args.launch.resolve() if args.launch else None,
                                manifest_sha, file_receipt["protocol_sha256"], args.dataset,

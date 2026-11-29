@@ -91,6 +91,128 @@ def manifest(rows: list[dict]) -> dict:
 
 
 class BatchContractTests(unittest.TestCase):
+    def test_exid_catalog_receipt_validator_accepts_matching_primary_order(self) -> None:
+        protocol_sha = "1" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            census_path = Path(tmp) / "census.json"
+            independence_path = Path(tmp) / "independence.json"
+            ids = ["a" * 64, "b" * 64]
+            census_path.write_text(json.dumps({"schema": "census-v1", "protocol_sha256": protocol_sha}))
+            independence_path.write_text(json.dumps({
+                "protocol_sha256": protocol_sha,
+                "pass": True,
+                "conflicting_pair_count": 0,
+                "primary_count": 2,
+                "pair_count": 1,
+                "primary_rows": [{"candidate_id": candidate_id} for candidate_id in ids],
+            }))
+            result = batch_executor.verify_exid_receipts(
+                {"selection": {"primaries": [{"candidate_id": candidate_id} for candidate_id in ids]},
+                 "source_census": {}},
+                [("source_census", census_path, "c" * 64),
+                 ("independence_receipt", independence_path, "d" * 64)],
+                protocol_sha,
+            )
+            self.assertEqual(result["independence"]["primary_count"], 2)
+            self.assertEqual(result["independence"]["pair_count"], 1)
+
+    def test_row_count_caps_expand_only_for_the_exact_exid_v4_packet(self) -> None:
+        v4 = batch_executor._track_row_count_policy(
+            "exid", batch_executor.EXID_V4_MANIFEST_SHA256,
+            batch_executor.EXID_V4_PROTOCOL_SHA256,
+        )
+        self.assertEqual(v4["contract"], "exid_w5a_v4_exact_manifest_protocol")
+        self.assertEqual(v4["per_recording"], 1_250_000)
+        self.assertEqual(v4["total"], 9_000_000)
+
+        legacy_exid = batch_executor._track_row_count_policy(
+            "exid", "a" * 64, "0df566c1822159d192a2b9208124b544775a50a15f12c8fdb385c1543d30036c"
+        )
+        round_limits = batch_executor._track_row_count_policy(
+            "round", batch_executor.ROUND_MANIFEST_SHA256,
+            batch_executor.ROUND_PROTOCOL_REPORT_SHA256,
+        )
+        for policy in (legacy_exid, round_limits):
+            self.assertEqual(policy["per_recording"], 600_000)
+            self.assertEqual(policy["total"], 6_000_000)
+
+    def test_row_count_caps_reject_partial_v4_identity_matches(self) -> None:
+        with self.assertRaisesRegex(batch_executor.PreflightError, "exact v4 manifest and protocol"):
+            batch_executor._track_row_count_policy(
+                "exid", "a" * 64, batch_executor.EXID_V4_PROTOCOL_SHA256
+            )
+        with self.assertRaisesRegex(batch_executor.PreflightError, "exact v4 manifest and protocol"):
+            batch_executor._track_row_count_policy(
+                "exid", batch_executor.EXID_V4_MANIFEST_SHA256, "b" * 64
+            )
+        with self.assertRaisesRegex(batch_executor.PreflightError, "exact v4 manifest and protocol"):
+            batch_executor._track_row_count_policy(
+                "round", "a" * 64, batch_executor.EXID_V4_PROTOCOL_SHA256
+            )
+
+    def test_v4_row_count_pins_follow_protocol_and_manifest_schemas(self) -> None:
+        protocol_pin = {
+            "path": "runs/geographic_failure_multidataset/exid_batch_v2_preflight/selected_row_counts.json",
+            "sha256": batch_executor.EXID_V4_ROW_COUNT_PREFLIGHT_SHA256,
+            "selected_count": 21,
+            "track_csv_total_logical_rows": 6_760_945,
+            "max_track_csv_logical_rows": 924_938,
+            "csv_record_and_physical_line_counts_all_match": True,
+        }
+        manifest_pin = {
+            "path": protocol_pin["path"],
+            "sha256": protocol_pin["sha256"],
+            "selected_count": 21,
+            "total_logical_rows": 6_760_945,
+            "max_rows_per_recording": 924_938,
+        }
+        verified = batch_executor._validate_exid_v4_row_count_pins(protocol_pin, manifest_pin)
+        self.assertEqual(verified["total_logical_rows"], 6_760_945)
+        self.assertEqual(verified["max_rows_per_recording"], 924_938)
+        bad_protocol = {**protocol_pin, "max_track_csv_logical_rows": 924_939}
+        with self.assertRaisesRegex(batch_executor.PreflightError, "protocol no longer pins"):
+            batch_executor._validate_exid_v4_row_count_pins(bad_protocol, manifest_pin)
+        bad_manifest = {**manifest_pin, "max_rows_per_recording": 924_939}
+        with self.assertRaisesRegex(batch_executor.PreflightError, "manifest does not bind"):
+            batch_executor._validate_exid_v4_row_count_pins(protocol_pin, bad_manifest)
+
+    def test_tracks_scanner_applies_explicit_row_caps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tracks.csv"
+            ego_rows = [{"trackId": "17", "frame": str(frame), "xCenter": str(frame / 10)}
+                        for frame in range(226)]
+            context_rows = [
+                {"trackId": "99", "frame": "0", "xCenter": "100"},
+                {"trackId": "99", "frame": "1", "xCenter": "101"},
+            ]
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["trackId", "frame", "xCenter"])
+                writer.writeheader()
+                writer.writerows([*ego_rows, *context_rows])
+            identity = {"dataset": "exid", "version": "2.1", "site": 1,
+                        "recording": 1, "ego_track_id": 17, "family": "longitudinal_following",
+                        "first_frame": 0, "last_frame": 225}
+            row = {
+                "candidate_id": levelx_task_selection.source_window_identity_sha256(identity),
+                "dataset": "exid", "version": "2.1", "site": 1, "recording": 1,
+                "ego_id": 17, "family": "longitudinal_following", "first_frame": 0,
+                "last_frame": 225, "tracks": (path, hashlib.sha256(path.read_bytes()).hexdigest()),
+                "raw_window_sha256": levelx_task_selection.source_window_rows_sha256(identity, ego_rows),
+                "raw_window_row_count": 226,
+            }
+            checked = batch_executor._verify_tracks_and_raw_windows(
+                [row], max_rows_per_recording=228, max_rows_total=228
+            )
+            self.assertEqual(checked[0]["candidate_windows_verified"], 1)
+            with self.assertRaisesRegex(batch_executor.PreflightError, "per-recording row cap"):
+                batch_executor._verify_tracks_and_raw_windows(
+                    [row], max_rows_per_recording=227, max_rows_total=228
+                )
+            with self.assertRaisesRegex(batch_executor.PreflightError, "total row cap"):
+                batch_executor._verify_tracks_and_raw_windows(
+                    [row], max_rows_per_recording=228, max_rows_total=227
+                )
+
     def test_accepts_exact_ordered_twelve_eligible_primaries(self) -> None:
         rows = batch_executor.normalize_batch(manifest([fake_row(i) for i in range(1, 13)]), "exid", "B1")
         self.assertEqual(len(rows), 12)
