@@ -37,7 +37,7 @@
     "output_phase_rate_hz": 10,
     "output_sampling": "Use the accepted LevelXSource and inD interpolate_actor path on source frame coordinates start + 2.5*k, k=0..90. Preserve the exact raw 25 Hz phase rows separately.",
     "phase_window": "226 inclusive source frames, matching the accepted source-only protocol crop. Event phases place the event frame at offset 50; non-event control/following phases begin at the earliest eligible frame.",
-    "one_phase_rule": "Keep only the earliest eligible full phase per ego source track. If events share a frame, precedence is leader_braking, leader_stop, entry_merge, exit, lane_change_interaction, longitudinal_following, uncontested_control. Never select an alternative window for that ego track in this milestone.",
+    "one_phase_rule": "Measure the earliest raw candidate phase for each supported family on each ego source track, then choose the earliest phase overall; if start frames tie, precedence is leader_braking, leader_stop, entry_merge, exit, lane_change_interaction, longitudinal_following, uncontested_control. Run source gates once on that single chosen phase. If it fails any source gate, exclude that ego task unit; do not replace it with a later phase, another family, or an alternative window in this milestone.",
     "identity_namespace": "exid-v2.1:w5a:<recording>:<ego-track>:<family>:<first-frame>"
   },
   "families": [
