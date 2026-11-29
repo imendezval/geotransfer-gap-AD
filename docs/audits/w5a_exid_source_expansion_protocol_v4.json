@@ -1,0 +1,331 @@
+{
+  "dataset": {
+    "name": "exid",
+    "release": "2.1",
+    "site_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "source_is_read_only": true,
+    "source_subtree": "data/levelxdata/exiD-dataset-v2.1",
+    "w4_completion_receipt": "runs/geographic_failure_multidataset/levelx_native_pilot/reports/exid_native_completion_v1.json",
+    "w4_completion_receipt_sha256": "6279a52c495c5bd489c7d40fd690a70e3ef5a739566a32406ee7a7e825945a1b",
+    "w4_full_context_helper": "runs/geographic_failure_multidataset/worktrees/levelx-native-pilot/src/geotransfer_gap/corpus/source_only_protocol.py",
+    "w4_full_context_helper_sha256": "eb772da53d6cc97e1ee27afb5fed5604fcb455be0f0931fb8ad1d041258576b2"
+  },
+  "families": [
+    {
+      "definition": "A full 226-frame ego phase with one mapped, direction-consistent highway lanelet path; no lanelet transition, laneChange flag, leadId relation, leader braking/stop phase, explicit entry/exit/ramp event, or a local interaction screen (distinct moving vehicle/VRU within 50 m for at least 5 simultaneous raw frames). Full recording-crop moving context is retained separately for cohort independence. This is a source screen, not a safety claim.",
+      "id": "uncontested_control",
+      "target_per_batch": 2
+    },
+    {
+      "definition": "The source leadId identifies the same nonnegative vehicle track on at least 80% of the phase; leadDHW is finite and 5–60 m on at least 80%; source lanelet assignments are either equal or connected by the map's directed successor graph on at least 95% of jointly valid frames.",
+      "id": "longitudinal_following",
+      "target_per_batch": 2
+    },
+    {
+      "definition": "A longitudinal_following phase in which that identified leader has source lonAcceleration <= -1.0 m/s^2 on at least 13 consecutive frames and its source lonVelocity falls by at least 1.5 m/s over the same 13-frame interval. The ego-leader identity and mapped directed relationship must hold throughout the event interval.",
+      "id": "leader_braking",
+      "target_per_batch": 2
+    },
+    {
+      "definition": "A longitudinal_following phase in which the identified leader has source abs(lonVelocity) <= 0.5 m/s for at least 25 consecutive frames and had abs(lonVelocity) >= 3.0 m/s during the preceding 25 valid frames.",
+      "id": "leader_stop",
+      "target_per_batch": 1
+    },
+    {
+      "definition": "An observed ego lanelet transition into a highway lane along an explicit map directed connection from a lanelet whose Lanelet2 source tags identify a ramp/entry/on-ramp, plus a distinct source vehicle simultaneously assigned to the destination lanelet or its directed successor within 50 m longitudinal distance for at least 5 frames in the event-centered +/-12 source-frame interval. If map tags/topology do not support this definition, count the opportunity as unsupported; do not infer it from proximity.",
+      "id": "entry_merge",
+      "target_per_batch": 2
+    },
+    {
+      "definition": "An observed ego lanelet transition from a highway lane into a lanelet whose Lanelet2 source tags identify an exit/off-ramp, along the explicit directed map connection. Preserve source actor IDs and the event phase. If those semantics/topology are absent, count unsupported rather than relabeling.",
+      "id": "exit",
+      "target_per_batch": 1
+    },
+    {
+      "definition": "A source laneChange event and laneletId transition across a directly shared same-direction dashed Lanelet2 boundary, plus a distinct target-lane vehicle with temporally overlapping source samples and projected longitudinal separation <= 50 m for at least 5 frames in the event-centered +/-12 source-frame interval. Proximity alone is insufficient.",
+      "id": "lane_change_interaction",
+      "target_per_batch": 2
+    }
+  ],
+  "hashes_and_outputs": {
+    "bind": [
+      "dataset LICENSE and release/changelog metadata",
+      "all recording metadata used for the inventory and selected recording metadata/tracksMeta/tracks CSVs",
+      "selected-site Lanelet2 and OpenDRIVE maps",
+      "LevelXSource, existing inD interpolation, Lanelet map builder and route/lane-change preflight source files",
+      "accepted W4 source_only_protocol.source_context_actors helper for full moving-context eligibility",
+      "accepted W4 exiD completion receipt and its three native-map receipts",
+      "selected-row count preflight receipt and W5a catalog/audit scripts",
+      "preserved v1 failure receipt",
+      "preserved v2 interrupted checkpoint and its partial output hashes",
+      "preserved v3 interrupted checkpoint, its partial output hashes, and the v3 protocol"
+    ],
+    "machine_outputs": [
+      "recording inventory and selected recording order",
+      "per-site/per-recording/per-family discovery census and exclusion taxonomy",
+      "all source candidates with phase, actor IDs, masks and raw-window/context hashes",
+      "ordered B1/B2 primaries and reserve order",
+      "whole-cohort pairwise independence receipt",
+      "execution/resource and input/output hash receipt",
+      "selected source-row preflight receipt with exact frozen order, CSV row counts and file states"
+    ],
+    "output_root": "runs/geographic_failure_multidataset/exid_batch_v4",
+    "primary_and_reserve_row_schema": {
+      "candidate_evidence_file": "One compact JSON per discovered phase at candidate_evidence/<candidate_id>.json, excluding the self-referential file-hash field; bind it from the primary/reserve row after writing.",
+      "identity_namespace": "exid-v2.1:w5a",
+      "required_fields": [
+        "candidate_id",
+        "identity_namespace",
+        "dataset",
+        "version",
+        "site",
+        "recording",
+        "ego_source_id",
+        "task_family",
+        "task_phase",
+        "event_source_frame",
+        "first_source_frame",
+        "last_source_frame",
+        "source_rate_hz",
+        "output_sample_count",
+        "output_sample_spacing_source_frames",
+        "batch",
+        "selection_rank",
+        "reserve_order",
+        "source_status",
+        "source_exclusion_reasons",
+        "source_eligibility_evidence",
+        "ego_source_mask",
+        "ego_source_mask_sha256",
+        "designated_actor_ids",
+        "full_source_moving_context_track_ids",
+        "local_interaction_track_ids",
+        "source_window_raw_sha256",
+        "full_context_bundle_sha256",
+        "tracks_csv_path",
+        "tracks_csv_sha256",
+        "tracks_meta_csv_path",
+        "tracks_meta_csv_sha256",
+        "recording_meta_csv_path",
+        "recording_meta_csv_sha256",
+        "lanelet2_map_path",
+        "lanelet2_map_sha256",
+        "opendrive_map_path",
+        "opendrive_map_sha256",
+        "site_map_preflight_path",
+        "site_map_preflight_sha256",
+        "candidate_evidence_path",
+        "candidate_evidence_sha256",
+        "source_protocol_sha256",
+        "cohort_independence_receipt_sha256",
+        "technical_status"
+      ],
+      "schema": "geotransfer-gap-w5a-exid-source-candidate-v1",
+      "source_status_values": [
+        "source_eligible_primary",
+        "source_eligible_reserve",
+        "source_excluded"
+      ],
+      "stable_candidate_id": "SHA-256 of the canonical source-window identity fields dataset/version/site/recording/ego_track_id/family/first_frame/last_frame",
+      "technical_status_value": "not_run_source_only"
+    },
+    "primary_manifest": {
+      "batch_labels": [
+        "B1",
+        "B2"
+      ],
+      "path": "runs/geographic_failure_multidataset/exid_batch_v4/candidate_manifest.json",
+      "related_receipts": {
+        "execution_receipt": "runs/geographic_failure_multidataset/exid_batch_v4/receipt.json",
+        "independence_receipt": "runs/geographic_failure_multidataset/exid_batch_v4/independence_receipt.json",
+        "source_census": "runs/geographic_failure_multidataset/exid_batch_v4/candidate_census.json"
+      },
+      "selection": "Contains `batches` with ordered rows for B1 and B2, a `primaries` concatenation in global one-based selection_rank order, and `reserves` in reserve_order. Every row includes its candidate evidence path and SHA-256.",
+      "top_level_shape": [
+        "schema",
+        "dataset_identity",
+        "protocol",
+        "source_census",
+        "selection",
+        "independence_receipt",
+        "technical_status"
+      ]
+    }
+  },
+  "implementation_correction": "Use one selected trackMeta row for each ego/context LevelXSource.interpolate_actor call. Adapt the shared independence helper input field explicitly from candidate full_source_moving_context_track_ids to full_source_context_track_ids without dropping any IDs. A synthetic smoke test exercises make_candidate, shared cohort selection, and manifest row construction before the source scan.",
+  "map_and_source_preflights": {
+    "actor_integrity": "Ego and designated interaction actors require finite continuous source positions/headings/velocities, positive raw source length and width, exact frame identities, and no missing source frame within the phase. Use the existing LevelXSource and inD interpolation implementation.",
+    "context_class_metadata": "The entire selected recording must have a trackMeta row for every trackId present in tracks.csv; otherwise record the exact orphan IDs and exclude the recording from converter-eligible selection. Count trackMeta IDs with no raw track rows. Map every exiD class through LevelXSource.PROFILES['exid']; unsupported classes are explicit recording exclusions, never silently dropped. Context actors use the mapped supported classes. Preserve raw source dimensions and separately mark missing/nonpositive dimensions; designated ego/task actors require positive dimensions, while all other source-moving context IDs remain in the independence set even if converter dimension defaults would apply.",
+    "map_scope": "For every selected site, read the pinned LevelXSource Lanelet2 and OpenDRIVE pair. Reuse LevelXSource.report_context and make_roads with the exiD highway subtype and UTM zone 32. No native map loader is called.",
+    "per_phase_lane_support": "At least 95% of 91 interpolated ego centers must have a source laneletId present in the selected site map, be within lane width/2 + 1.0 m of that lanelet centerline, and have heading error <= 20 degrees from lane direction.",
+    "registration_limit_m": 0.5,
+    "route_support": "All observed laneletId transitions in a selected phase must be explicit directed successors, or for lane-change_interaction the exact dashed same-direction shared-boundary relation. Keep route and lateral-change edges distinct."
+  },
+  "moving_context_and_independence": {
+    "full_source_moving_context": "For every inclusive 226-frame phase, reuse accepted source_only_protocol.source_context_actors from the W4 LevelX native-pilot worktree at runs/geographic_failure_multidataset/worktrees/levelx-native-pilot/src/geotransfer_gap/corpus/source_only_protocol.py. Map exiD classes through LevelXSource to car/truck_bus/pedestrian/bicycle; bind trackMeta and raw track IDs; follow its 91 source sample grid first_frame + 2.5*k, k=0..90; require at least 2 raw rows and at least 2 valid interpolated samples; compute raw path over all inclusive phase rows; moving means path >=1.0 m. Retain every such moving context actor regardless of distance or number of visible raw frames, with no actor cap. Separately call LevelXSource.interpolate_actor on available context tracks to hash the returned 91-step masks and record interpolation status; include every helper-moving actor in independence even if stricter interpolation checks fail. Union the designated leader/interaction actor IDs and local interaction actors even if they are stationary or below 1.0 m path.",
+    "local_task_context_measurement": "Separately report distinct moving vehicle/VRU tracks with abs(planar speed)>0.5 m/s and simultaneous center distance <=50m from ego for >=5 raw frames; this local feature never substitutes for full source context in independence.",
+    "time_separation": "Within one recording, any two selected phases must be separated by at least 250 source frames (10 seconds) between the earlier phase end and the later phase start.",
+    "track_separation": "Within one recording, selected phases may share neither an ego ID nor any full source-moving-context actor ID; each candidate stores all IDs and raw window hashes used for this check.",
+    "whole_cohort_receipt": "Evaluate every unordered pair among B1 and B2 primaries, record both temporal gap and context/ego track intersections, and require zero conflicts. Do not weaken either condition to reach 24."
+  },
+  "prior_v1_failure_preservation": {
+    "demonstrated_implementation_defect": "The v1 script passed the full track_id-to-metadata dictionary to LevelXSource.interpolate_actor instead of the one actor metadata row. All 201 selected phase rows in the first completed recording failed with KeyError:'class'; interpolation masks and map support were therefore unavailable. V2 corrects the per-track binding and includes a focused regression test. This is an implementation correction; all source task, geometry, independence, scoring, ordering, fallback, and cohort criteria remain unchanged.",
+    "first_run_findings": {
+      "chosen_phase_rows_with_metadata_binding_defect": 201,
+      "completed_selected_recordings": 1,
+      "eligible_rows_reported": 0,
+      "next_fixed_slot": {
+        "logical_csv_rows": 924938,
+        "recording": 19,
+        "site": 1
+      },
+      "outcome": "stopped at fixed next slot; no replacement or skip",
+      "v1_per_recording_row_cap": 600000
+    },
+    "output_root": "runs/geographic_failure_multidataset/exid_batch",
+    "protocol_path": "docs/audits/w5a_exid_source_expansion_protocol.json",
+    "protocol_sha256": "0df566c1822159d192a2b9208124b544775a50a15f12c8fdb385c1543d30036c",
+    "receipt_path": "runs/geographic_failure_multidataset/exid_batch/receipt.json",
+    "receipt_sha256": "d81468e309fbbeb1b4e37e061ef8189fe537546eb1ef18d6fe8ea65949bda62f",
+    "v1_artifacts_preserved_byte_for_byte": true
+  },
+  "prior_v2_interrupted_attempt": {
+    "checkpoint_path": "runs/geographic_failure_multidataset/exid_batch_v2/interrupt_checkpoint.json",
+    "checkpoint_sha256": "a3d4d429d6dd70aa9e7be4ba0b12bc90796df3e18368a7d46127e56bc7458573",
+    "exit_code": 130,
+    "no_complete_candidate_manifest_or_independence_receipt": true,
+    "output_root": "runs/geographic_failure_multidataset/exid_batch_v2",
+    "partial_output_hashes": {
+      "command_log_bytes": 0,
+      "recording_inventory.json": "ad2c5a9d34b9abaa73bb45fb6cef3c30e7537a3e5e8ab9a01bea28db00deda6b",
+      "site_map_preflight/site0_recording00.json": "d6c0a386ed59db537d4996957558749e5bdc892a56beb3b12122d1153286483b"
+    },
+    "protocol_path": "runs/geographic_failure_multidataset/worktrees/exid-source-expansion/docs/audits/w5a_exid_source_expansion_protocol_v2.json",
+    "protocol_sha256": "710a240f82a1d30bd99a859d34029c10953e0998829d157694a1a670dd71f345",
+    "reason": "The first selected recording completed and its inventory/map preflight were written. Before waiting through the rest of the bounded source scan, a static smoke audit found that the selection adapter indexed full_source_context_track_ids although candidate rows expose full_source_moving_context_track_ids. The process was stopped before the selector/manifest; v3 passes the exact full actor list by explicit schema alias and includes a synthetic make_candidate-to-selector-to-manifest smoke test.",
+    "v2_commit": "61d235bb922da3b9491a022481ed55afaf6f203a"
+  },
+  "prior_v3_interrupted_attempt": {
+    "checkpoint_path": "runs/geographic_failure_multidataset/exid_batch_v3/interrupt_checkpoint.json",
+    "checkpoint_sha256": "32f6950d3275f84588a97ef7b43fa72315d9f9b2c658a1fbef88cd66bce54e60",
+    "completed_selected_recordings": 1,
+    "exit_code": 130,
+    "fixed_selected_order_preserved": true,
+    "implementation_commit": "6b0f648a690eee6c1be2c76b2b8b5b3d0428798b",
+    "next_selected_slot": {
+      "logical_csv_rows": 924938,
+      "recording": 19,
+      "site": 1
+    },
+    "no_candidate_manifest_or_independence_receipt": true,
+    "output_root": "runs/geographic_failure_multidataset/exid_batch_v3",
+    "partial_output_hashes": {
+      "command_log": "40bd65ccdf0f4a90d305e1c03126a40d7d494ca1cd067d2c6de4204cd31f0cc4",
+      "recording_inventory.json": "ad2c5a9d34b9abaa73bb45fb6cef3c30e7537a3e5e8ab9a01bea28db00deda6b",
+      "site_map_preflight/site0_recording00.json": "d6c0a386ed59db537d4996957558749e5bdc892a56beb3b12122d1153286483b"
+    },
+    "protocol_path": "runs/geographic_failure_multidataset/worktrees/exid-source-expansion/docs/audits/w5a_exid_source_expansion_protocol_v3.json",
+    "protocol_sha256": "1813ad12ae912fae492cb93dec6978506bf074e43cd11dbeb93f6ffa6afbab66",
+    "reason": "The source and map preflights plus 201 chosen phase rows for slot 1 completed. Slot 2 produced no completion after more than 5.5 minutes, so the process was stopped at the source-only scan boundary after inspection found repeated full-record scans per phase in following leader maps and local/target context. V4 adds an equivalent per-frame raw-row index and cached last-row-per-frame maps without changing the 21 frozen slots or any scientific criteria.",
+    "slot1_candidate_phase_rows": 201,
+    "slot1_elapsed_seconds": 114.376
+  },
+  "recording_inventory_and_order": {
+    "inventory": "Enumerate every exiD v2.1 *_recordingMeta.csv file, verify its recording ID equals the two-digit filename, group by locationId, sort each site by numeric recording ID.",
+    "processing_order": "Round-robin by selected rank (first, middle, last), then numeric site ID, then numeric recording ID. Process a selected recording only as a whole.",
+    "recording_selection": "For each nonempty site choose up to three distinct IDs at sorted indices 0, floor((n-1)/2), and n-1; deduplicate indices. This yields first, lower-middle, and last inventory positions without examining trajectory rows."
+  },
+  "resource_budget": {
+    "deterministic_scan_optimization": "V3 preserves the first completed selected recording and its partial receipt. V4 builds one frame-to-raw-row index per recording and reuses exact last-row-per-frame maps for following checks. Local-context screening visits only raw rows at ego phase frames; target-lane screening visits only rows in the fixed event-centered +/-12-frame interval. Duplicate rows retain the original semantics: per-track event maps use the last row at a frame, while local-context screening counts any qualifying row but only distinct frames. Track and frame ordering is preserved for evidence. The accepted W4 context helper still receives the exact inclusive crop for every actor with a row in the crop, plus the named/local actor union. No source criteria, thresholds, selected order, score, or tie-break changed. Focused equivalence tests cover raw duplicates, exact witnesses/evidence order, local-context IDs, helper crops, following outputs, and selector-to-manifest smoke.",
+    "max_numeric_threads": 1,
+    "max_recordings": 21,
+    "max_recordings_per_site": 3,
+    "max_track_csv_bytes_per_recording": 268435456,
+    "max_track_csv_bytes_total": 2147483648,
+    "max_track_rows_per_recording": 1250000,
+    "max_track_rows_total": 9000000,
+    "max_worker_processes": 1,
+    "minimum_available_ram_bytes_before_candidate_parsing": 8589934592,
+    "no_native_or_model_execution": true,
+    "over_budget_behavior": "The deterministic selected order remains frozen. Before task-phase discovery, check every selected track CSV against the row-count-only preflight and the v4 file/total row and byte ceilings. If a selected file or cumulative prefix exceeds a ceiling, do not call LevelXSource.load_tracks for it; stop at that selected slot, do not replace or skip it, and report the exact completed prefix/source shortfall. Require MemAvailable >= 8 GiB before each candidate parse; permit normal OS file-cache reclamation while staying above that floor. If lower, stop before hashing or parsing the next selected recording. The full selected-row structural preflight does not inspect track values or task outcomes.",
+    "projected_effort": "The frozen 21 selected files contain 1,388,407,556 bytes and 6,760,945 logical CSV rows; largest file is 191,571,501 bytes and 924,938 rows. Read all selected tracks CSVs once for the row-count-only structural preflight, then at most twice for each completed selected recording (one hash/identity check pass and one LevelXSource parse pass). Under the 2 GiB total byte ceiling, upper bound is 6 GiB aggregate track CSV reads. At most 21 recordings, 9 million rows total, and 1.25 million rows per recording. One recording is held in memory at a time; require at least 8 GiB MemAvailable before candidate parsing, one process and one numeric thread; report per-recording elapsed time and peak RSS.",
+    "ram_floor_rationale": "The v1 source parser peak RSS was 1,354,228 KiB for a 521,679-row recording including phase/context work. The largest frozen row-count slot is 924,938 rows, less than 1.78 times that case; an 8 GiB MemAvailable floor is more than three times the proportional RSS estimate and avoids treating reclaimable file-cache changes as a source-data limit. Actual v3 peak RSS is reported.",
+    "selected_row_count_preflight": {
+      "available_ram_bytes_before": 22530150400,
+      "csv_record_and_physical_line_counts_all_match": true,
+      "max_track_csv_bytes": 191571501,
+      "max_track_csv_logical_rows": 924938,
+      "path": "runs/geographic_failure_multidataset/exid_batch_v2_preflight/selected_row_counts.json",
+      "rowcount_only_preflight": true,
+      "schema": "geotransfer-gap-w5a-exid-selected-row-count-preflight-v1",
+      "selected_count": 21,
+      "sha256": "f3a9d8c9558c883bee3e8352e0f494875348b0e78a93330c2d67242891926ec8",
+      "track_csv_total_bytes": 1388407556,
+      "track_csv_total_logical_rows": 6760945
+    }
+  },
+  "schema": "geotransfer-gap-w5a-exid-source-discovery-v4",
+  "scoring_and_selection": {
+    "batch_order": "Select B1 before B2; apply each family's quota in the listed protocol order. B1 and B2 share one cap and independence ledger.",
+    "batch_target": 12,
+    "diversity_choice": "Among currently eligible candidates for a quota slot, choose the candidate minimizing (primary count at site, primary count at recording, negative family score tuple, numeric site, numeric recording, ego source ID, first source frame, stable identity SHA). Enforce no more than two cohort primaries per selected recording and four per site.",
+    "fallback_rule": "Only after family quotas are exhausted, fill vacant slots up to 12 per batch from remaining eligible candidates in the fixed fallback order, respecting all site/recording/time/context limits and preserving the next batch's unfilled family quota candidates when available. Report any remaining shortfall exactly.",
+    "family_quota_per_batch": {
+      "entry_merge": 2,
+      "exit": 1,
+      "lane_change_interaction": 2,
+      "leader_braking": 2,
+      "leader_stop": 1,
+      "longitudinal_following": 2,
+      "uncontested_control": 2
+    },
+    "no_outcome_reselection": true,
+    "primary_target": 24,
+    "reserve_order": "After primaries, emit every remaining eligible source candidate in fixed fallback-family, score, site, recording, ego, frame, identity-hash order. Mark independence conflicts with the frozen primary cohort. Reserves are not replacements in this milestone; no technical-stage result can consume or reorder them.",
+    "source_shortfall_fallback_order": [
+      "longitudinal_following",
+      "uncontested_control",
+      "leader_braking",
+      "leader_stop",
+      "lane_change_interaction",
+      "entry_merge",
+      "exit"
+    ],
+    "within_family_score_order": [
+      "descending valid phase fraction",
+      "descending mapped lane support fraction",
+      "descending family evidence fraction/run duration",
+      "descending source event strength where defined",
+      "ascending SHA-256 of canonical source-window identity and raw rows"
+    ]
+  },
+  "source_exclusions": [
+    "recording metadata missing, duplicate, ID mismatch, or unsupported frame rate",
+    "selected source file absent, malformed, over byte/row cap, or recordingId mismatch",
+    "unsupported source actor class, nonpositive ego/task-actor dimensions, nonfinite required values, duplicate or missing source frames",
+    "no full 226-frame phase or fewer than 91 valid outputs from the accepted interpolation path",
+    "missing/unmatched laneletId, map registration delta above 0.5 m, or phase lane/heading support below 95 percent",
+    "following/braking/stop relation lacks source leadId and mapped directed support",
+    "entry/exit/ramp/lane-change semantics lack explicit source topology and actor evidence",
+    "context actor or raw phase identity cannot be reconstructed and hash-bound"
+  ],
+  "source_task_unit": {
+    "identity_namespace": "exid-v2.1:w5a:<recording>:<ego-track>:<family>:<first-frame>",
+    "one_phase_rule": "Measure the earliest raw candidate phase for each supported family on each ego source track, then choose the earliest phase overall; if start frames tie, precedence is leader_braking, leader_stop, entry_merge, exit, lane_change_interaction, longitudinal_following, uncontested_control. Run source gates once on that single chosen phase. If it fails any source gate, exclude that ego task unit; do not replace it with a later phase, another family, or an alternative window in this milestone.",
+    "output_phase_rate_hz": 10,
+    "output_phase_samples": 91,
+    "output_sampling": "Use the accepted LevelXSource and inD interpolate_actor path on source frame coordinates start + 2.5*k, k=0..90. Preserve the exact raw 25 Hz phase rows separately.",
+    "phase_window": "226 inclusive source frames, matching the accepted source-only protocol crop. Event phases place the event frame at offset 50; non-event control/following phases begin at the earliest eligible frame.",
+    "source_rate_hz": 25,
+    "unit": "one exiD source vehicle track and one first eligible 9-second source phase in one recording"
+  },
+  "status": "preregistered_source_only_after_v2_selector_and_ram_guard_correction"
+}

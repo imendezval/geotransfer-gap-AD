@@ -85,6 +85,71 @@ def test_control_local_context_counts_five_distinct_simultaneous_frames():
     assert DISCOVERY.local_context_at_phase(1, ego_rows, tracks, meta) == []
 
 
+def test_frame_index_matches_naive_local_context_with_duplicate_rows():
+    ego_rows = [
+        {"frame": frame, "xCenter": "0", "yCenter": "0"}
+        for frame in range(100, 108)
+    ]
+    actor_rows = [
+        {"frame": frame, "xCenter": "2", "yCenter": "0", "xVelocity": "1", "yVelocity": "0"}
+        for frame in range(100, 106)
+    ]
+    actor_rows.append({"frame": 102, "xCenter": "100", "yCenter": "0",
+                       "xVelocity": "1", "yVelocity": "0"})
+    tracks = {9: actor_rows, 1: ego_rows}
+    meta = {9: {"class": "car"}, 1: {"class": "car"}}
+    index = DISCOVERY.frame_to_row_entries(tracks)
+    assert DISCOVERY.local_context_at_phase(1, ego_rows, tracks, meta) == [9]
+    assert DISCOVERY.local_context_at_phase(1, ego_rows, tracks, meta, index) == [9]
+
+
+def test_frame_index_matches_naive_lane_witness_fields_and_track_order():
+    ego_rows = [
+        {"frame": frame, "laneletId": "20", "xCenter": "0", "yCenter": "0", "heading": "0"}
+        for frame in range(90, 115)
+    ]
+    first_actor = [
+        {"frame": frame, "laneletId": "30", "xCenter": "-10", "yCenter": "0"}
+        for frame in range(100, 106)
+    ]
+    first_actor.append({"frame": 102, "laneletId": "99", "xCenter": "-10", "yCenter": "0"})
+    second_actor = [
+        {"frame": frame, "laneletId": "30", "xCenter": "10", "yCenter": "0"}
+        for frame in range(100, 105)
+    ]
+    tracks = {9: first_actor, 3: second_actor, 1: ego_rows}
+    meta = {9: {"class": "car"}, 3: {"class": "car"}, 1: {"class": "car"}}
+    map_obj = {"successors": {30: [31]}}
+    event = {"frame": 102, "to_lane": 30, "ego_track_id": 1}
+    naive = DISCOVERY.target_lane_witness(event, "lane_change_interaction", ego_rows,
+                                          tracks, meta, map_obj)
+    indexed = DISCOVERY.target_lane_witness(
+        event, "lane_change_interaction", ego_rows, tracks, meta, map_obj,
+        DISCOVERY.frame_to_row_entries(tracks), {9: 0, 3: 1, 1: 2})
+    assert indexed == naive
+    assert indexed[0] == [3, 9]
+    assert indexed[1] == [
+        {"track_id": 9, "frames": [100, 101, 103, 104, 105], "mapped_class": "car"},
+        {"track_id": 3, "frames": [100, 101, 102, 103, 104], "mapped_class": "car"},
+    ]
+
+
+def test_track_frame_cache_matches_uncached_following_metrics():
+    ego_rows = [
+        {"frame": frame, "leadId": "9", "leadDHW": "20", "laneletId": "10"}
+        for frame in range(100, 110)
+    ]
+    leader_rows = [
+        {"frame": frame, "laneletId": "10"}
+        for frame in range(100, 110)
+    ]
+    tracks = {9: leader_rows}
+    map_obj = {"successors": {10: []}}
+    uncached = DISCOVERY.following_metrics(ego_rows, tracks, map_obj, False)
+    cached = DISCOVERY.following_metrics(ego_rows, tracks, map_obj, {})
+    assert cached == uncached
+
+
 def test_levelx_interpolation_receives_the_single_ego_or_context_meta_row():
     class FakeLevelX:
         def __init__(self):
@@ -206,6 +271,23 @@ def test_v3_ram_and_adapter_repairs_preserve_scientific_rules():
     assert v3["hashes_and_outputs"]["output_root"].endswith("exid_batch_v3")
 
 
+def test_v4_index_preregistration_preserves_science_and_frozen_slots():
+    docs = SCRIPT_PATH.parents[1] / "docs/audits"
+    v1 = json.loads((docs / "w5a_exid_source_expansion_protocol.json").read_text())
+    v3 = json.loads((docs / "w5a_exid_source_expansion_protocol_v3.json").read_text())
+    v4 = json.loads((docs / "w5a_exid_source_expansion_protocol_v4.json").read_text())
+    for key in ("families", "source_task_unit", "recording_inventory_and_order",
+                "map_and_source_preflights", "moving_context_and_independence",
+                "scoring_and_selection"):
+        assert v4[key] == v1[key] == v3[key]
+    assert v4["resource_budget"]["max_track_rows_per_recording"] == 1_250_000
+    assert v4["resource_budget"]["max_track_rows_total"] == 9_000_000
+    assert v4["resource_budget"]["minimum_available_ram_bytes_before_candidate_parsing"] == 8 * 1024**3
+    assert v4["prior_v3_interrupted_attempt"]["checkpoint_sha256"] == (
+        "32f6950d3275f84588a97ef7b43fa72315d9f9b2c658a1fbef88cd66bce54e60")
+    assert v4["hashes_and_outputs"]["output_root"].endswith("exid_batch_v4")
+
+
 def test_window_slicing_preserves_the_accepted_helper_row_crop():
     arrays = {
         1: DISCOVERY.np.asarray([[frame, float(frame), 0, 0, 1, 0]
@@ -231,3 +313,9 @@ def test_window_slicing_preserves_the_accepted_helper_row_crop():
         accepted_helper_crop, identity, arrays, {}, frame_to_tracks, 10, 15,
         named_track_ids=(3,))
     assert sliced == full
+    frame_rows = {frame: [(track_id, {"frame": int(frame)}) for track_id in track_ids]
+                  for frame, track_ids in frame_to_tracks.items()}
+    indexed = DISCOVERY.source_context_window(
+        accepted_helper_crop, identity, arrays, {}, frame_rows, 10, 15,
+        named_track_ids=(3,))
+    assert indexed == full
