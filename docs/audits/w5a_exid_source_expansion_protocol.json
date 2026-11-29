@@ -64,7 +64,7 @@
     {
       "id": "entry_merge",
       "target_per_batch": 2,
-      "definition": "An observed ego lanelet transition into a highway lane along an explicit map directed connection from a lanelet whose Lanelet2 source tags identify a ramp/entry/on-ramp, plus a distinct source vehicle simultaneously assigned to the destination lanelet or its directed successor within 50 m longitudinal distance for at least 5 frames. If map tags/topology do not support this definition, count the opportunity as unsupported; do not infer it from proximity."
+      "definition": "An observed ego lanelet transition into a highway lane along an explicit map directed connection from a lanelet whose Lanelet2 source tags identify a ramp/entry/on-ramp, plus a distinct source vehicle simultaneously assigned to the destination lanelet or its directed successor within 50 m longitudinal distance for at least 5 frames in the event-centered +/-12 source-frame interval. If map tags/topology do not support this definition, count the opportunity as unsupported; do not infer it from proximity."
     },
     {
       "id": "exit",
@@ -74,7 +74,7 @@
     {
       "id": "lane_change_interaction",
       "target_per_batch": 2,
-      "definition": "A source laneChange event and laneletId transition across a directly shared same-direction dashed Lanelet2 boundary, plus a distinct target-lane vehicle with temporally overlapping source samples and projected longitudinal separation <= 50 m for at least 5 frames. Proximity alone is insufficient."
+      "definition": "A source laneChange event and laneletId transition across a directly shared same-direction dashed Lanelet2 boundary, plus a distinct target-lane vehicle with temporally overlapping source samples and projected longitudinal separation <= 50 m for at least 5 frames in the event-centered +/-12 source-frame interval. Proximity alone is insufficient."
     }
   ],
   "map_and_source_preflights": {
