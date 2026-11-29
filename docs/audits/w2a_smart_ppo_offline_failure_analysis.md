@@ -121,6 +121,21 @@ python tools/analyze_w2a_pairs.py \
   --output /home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geographic_failure_multidataset/failure_analysis/paired_analysis_w2a.json
 ```
 
+The command above is the original recorded extraction and its output path remains unchanged. To reproduce into a fresh local file without replacing that evidence, use this separate copy-safe invocation from the repository root. It exits before running if the target already exists:
+
+```bash
+set -euo pipefail
+W2A_REPLAY_OUT=/home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geographic_failure_multidataset/w2b_goal_observation/w2a_replay/paired_analysis_w2a.json
+test ! -e "$W2A_REPLAY_OUT"
+python tools/analyze_w2a_pairs.py \
+  --repo /home/inigo/data/git/repo/student-project/geotransfer-gap-AD \
+  --protocol /home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geographic_failure_multidataset/failure_analysis/analysis_protocol_w2a.json \
+  --input-manifest /home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geographic_failure_multidataset/failure_analysis/input_manifest_w2a.json \
+  --output "$W2A_REPLAY_OUT"
+```
+
+This separate ignored `runs/` path is not populated as part of W2b preparation; the original W2a output and its provenance remain intact.
+
 Two fresh offline viewer outputs use accepted traces, B3 evaluations, and their source scenes:
 
 - Control / goal-counter contrast `r00_e39_f3000`: [HTML output](../../runs/geographic_failure_multidataset/failure_analysis/views/r00_e39_f3000_ppo_smart.html), SHA-256 `e94193d34130a4a7429460be22b2f5ed40b47ccbee6990eab1a44d505f995926`.
