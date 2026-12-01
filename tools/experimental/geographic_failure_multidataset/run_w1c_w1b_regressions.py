@@ -30,6 +30,7 @@ from geotransfer_gap.sources.ind import interpolate_actor
 
 
 PROTOCOL_SHA256 = "5706bfaa235f2b38e37a88f88d6eed2f5ccb18d8ea8f3b1846ba61e523e66f9c"
+SCREEN_METHODS_SHA256 = "19c6c713e65544214b6a4a7a0d16bae330d3b15e06b13529fc58f4d0b3a3ed29"
 W1B_HELPER_SHA256 = "617fef3efe530e2d450e6c99ee20027ac9ab8fbfe21068203092768def8ac607"
 PAIR_SPECS = [
     {"scenario_id": "d62d57e3dbb6015d", "recording": 6, "ego": 378, "first": 26465, "last": 26690},
@@ -127,6 +128,93 @@ def lane_polygons(
     return polygons, nodes
 
 
+def load_ind_recording_rows(
+    specs: list[dict[str, int]], source: Path
+) -> dict[str, Any]:
+    """Read the selected recording tracks once, retaining only frozen windows."""
+    if not specs:
+        raise ValueError("at least one frozen inD window is required")
+    recording = int(specs[0]["recording"])
+    if any(int(spec["recording"]) != recording for spec in specs):
+        raise ValueError("one recording cache cannot mix recordings")
+    meta_path = source / f"data/{recording:02d}_tracksMeta.csv"
+    tracks_path = source / f"data/{recording:02d}_tracks.csv"
+    metadata = {
+        int(row["trackId"]): row
+        for row in csv.DictReader(meta_path.open(newline=""))
+    }
+    intervals = sorted(
+        (int(spec["first"]), int(spec["last"])) for spec in specs
+    )
+    rows_by_actor: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for row in csv.DictReader(tracks_path.open(newline="")):
+        frame = int(row["frame"])
+        if any(first <= frame <= last for first, last in intervals):
+            rows_by_actor[int(row["trackId"])].append(row)
+    return {
+        "recording": recording,
+        "tracks_path": tracks_path,
+        "tracks_meta_path": meta_path,
+        "metadata": metadata,
+        "rows_by_actor": dict(rows_by_actor),
+    }
+
+
+def load_ind_map_assets(spec: dict[str, int], source: Path) -> dict[str, Any]:
+    """Load original Lanelet2 geometry and native directed routing once per recording."""
+    rec = int(spec["recording"])
+    recmeta_path = source / f"data/{rec:02d}_recordingMeta.csv"
+    recmeta = next(csv.DictReader(recmeta_path.open(newline="")))
+    osm_path, odr_path = lanelet_geometry.map_paths(recmeta, rec)
+    osm = ET.parse(osm_path).getroot()
+    roads, lanes = lanelet_geometry.make_roads(recmeta, rec)
+    polygons, node_positions = lane_polygons(
+        osm,
+        lanes,
+        float(recmeta["xUtmOrigin"]),
+        float(recmeta["yUtmOrigin"]),
+    )
+    native_map, errors = lanelet2.io.loadRobust(
+        str(osm_path), lanelet2.projection.UtmProjector(lanelet2.io.Origin(50.0, 6.0))
+    )
+    if errors:
+        raise RuntimeError(f"Lanelet2 map load errors for recording {rec}: {errors}")
+    rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+    routing = lanelet2.routing.RoutingGraph(native_map, rules)
+    following: dict[int, list[int]] = {}
+    routing_failures = []
+    for lane_id in lanes:
+        try:
+            following[int(lane_id)] = [
+                int(target.id)
+                for target in routing.following(native_map.laneletLayer[int(lane_id)])
+            ]
+        except Exception as exc:
+            following[int(lane_id)] = []
+            routing_failures.append(
+                {"lanelet_id": int(lane_id), "operation": "following", "error": type(exc).__name__}
+            )
+    return {
+        "recording": rec,
+        "recording_meta_path": recmeta_path,
+        "recording_meta": recmeta,
+        "osm_path": osm_path,
+        "odr_path": odr_path,
+        "osm": osm,
+        "roads": roads,
+        "lanes": lanes,
+        "polygons": polygons,
+        "node_positions": node_positions,
+        "native_map": native_map,
+        "routing": routing,
+        "following": following,
+        "routing_failures": routing_failures,
+    }
+
+
 def nearest_centerline_lane(
     position: tuple[float, float],
     heading: float,
@@ -182,20 +270,29 @@ def source_actors(
     source: Path,
     lanes: dict[int, dict[str, Any]],
     polygons: dict[int, Polygon],
+    *,
+    recording_rows: dict[int, list[dict[str, Any]]] | None = None,
+    track_metadata: dict[int, dict[str, str]] | None = None,
 ) -> dict[int, dict[str, Any]]:
     rec = int(spec["recording"])
     first, last = int(spec["first"]), int(spec["last"])
     meta_path = source / f"data/{rec:02d}_tracksMeta.csv"
     tracks_path = source / f"data/{rec:02d}_tracks.csv"
-    metadata = {
+    metadata = track_metadata or {
         int(row["trackId"]): row
         for row in csv.DictReader(meta_path.open(newline=""))
     }
     grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for row in csv.DictReader(tracks_path.open(newline="")):
-        frame = int(row["frame"])
-        if first <= frame <= last:
-            grouped[int(row["trackId"])].append(row)
+    if recording_rows is None:
+        for row in csv.DictReader(tracks_path.open(newline="")):
+            frame = int(row["frame"])
+            if first <= frame <= last:
+                grouped[int(row["trackId"])].append(row)
+    else:
+        for actor_id, rows in recording_rows.items():
+            selected = [row for row in rows if first <= int(row["frame"]) <= last]
+            if selected:
+                grouped[int(actor_id)] = selected
     sample_frames = first + np.arange(91, dtype=float) * 2.5
     result: dict[int, dict[str, Any]] = {}
     for actor_id, rows in grouped.items():
@@ -249,6 +346,72 @@ def source_actors(
     return result
 
 
+def analyze_ind_source_window(
+    spec: dict[str, int],
+    source: Path,
+    recording_rows: dict[str, Any],
+    map_assets: dict[str, Any],
+) -> dict[str, Any]:
+    """Shared source/map gate used by both W1b regressions and the 411 windows."""
+    actors = source_actors(
+        spec,
+        source,
+        map_assets["lanes"],
+        map_assets["polygons"],
+        recording_rows=recording_rows["rows_by_actor"],
+        track_metadata=recording_rows["metadata"],
+    )
+    ego_id = int(spec["ego"])
+    ego = actors.get(ego_id)
+    if ego is None:
+        return {
+            "actors": actors,
+            "ego_valid_sample_count_steps10_85": 0,
+            "actor_lead_screens": [],
+            "map": {
+                "screen": {
+                    "disposition": "coverage_unavailable",
+                    "applicability": "coverage_unavailable",
+                    "applicability_unresolved": True,
+                }
+            },
+            "control_disposition": "coverage_unavailable",
+            "directed_successors": map_assets["following"],
+        }
+    ego_valid_steps = [step for step in range(10, 86) if ego["valid"][step]]
+    lead_screens = []
+    for actor_id, actor in sorted(actors.items()):
+        if actor_id == ego_id or actor["type"] != "vehicle" or not actor["states_10_85"]:
+            continue
+        screen = screen_control_lead(
+            ego["states_10_85"],
+            actor["states_10_85"],
+            directed_successors=map_assets["following"],
+        )
+        if screen["disposition"] == "no_observed_lead_exposure":
+            continue
+        lead_screens.append({"track_id": actor_id, **screen})
+    maps = map_context(
+        spec,
+        actors,
+        map_assets["osm"],
+        map_assets["lanes"],
+        map_assets["polygons"],
+        map_assets["native_map"],
+        map_assets["routing"],
+        map_assets["node_positions"],
+        map_assets["routing_failures"],
+    )
+    return {
+        "actors": actors,
+        "ego_valid_sample_count_steps10_85": len(ego_valid_steps),
+        "actor_lead_screens": lead_screens,
+        "map": maps,
+        "control_disposition": control_disposition(lead_screens, maps["screen"]),
+        "directed_successors": map_assets["following"],
+    }
+
+
 def map_context(
     spec: dict[str, int],
     source_actors_by_id: dict[int, dict[str, Any]],
@@ -257,13 +420,19 @@ def map_context(
     polygons: dict[int, Polygon],
     native_map: Any,
     routing: Any,
+    node_positions: dict[int, tuple[float, float]],
+    routing_failures: list[dict[str, Any]],
 ) -> dict[str, Any]:
     ego_id = int(spec["ego"])
     ego = source_actors_by_id[ego_id]
     ego_states = ego["states_10_85"]
     ego_lane_by_step = {step: state["lane_id"] for step, state in ego_states.items()}
     ego_center_lane_ids = {int(x) for x in ego_lane_by_step.values() if x is not None}
-    ego_boxes = {step: state_box(state) for step, state in ego_states.items()}
+    ego_boxes = {
+        step: state_box(state)
+        for step, state in ego_states.items()
+        if state.get("dimension_supported")
+    }
     route_occupied_lane_ids = set(ego_center_lane_ids)
     for step, box in ego_boxes.items():
         route_occupied_lane_ids.update(
@@ -279,6 +448,19 @@ def map_context(
         }
         for way in osm.findall("way")
     }
+    lanelet_relations: dict[int, ET.Element] = {}
+    regulatory_elements: dict[int, ET.Element] = {}
+    for relation in osm.findall("relation"):
+        relation_id = int(relation.get("id"))
+        relation_tags = tags(relation)
+        if relation_tags.get("type") == "lanelet" and relation_tags.get("subtype") in ("road", "bus_lane"):
+            lanelet_relations[relation_id] = relation
+        elif relation_tags.get("type") == "regulatory_element":
+            regulatory_elements[relation_id] = relation
+
+    coverage_failures: list[dict[str, Any]] = []
+    if len(ego_boxes) != len(ego_states):
+        coverage_failures.append({"reason": "ego_measured_footprint_dimensions_unavailable"})
     crosswalks = []
     for relation in osm.findall("relation"):
         relation_tags = tags(relation)
@@ -290,68 +472,163 @@ def map_context(
             if member.get("type") == "way"
         }
         if not all(role in members and members[role] in ways for role in ("left", "right")):
+            coverage_failures.append(
+                {"relation_id": int(relation.get("id")), "reason": "crosswalk_boundary_way_missing"}
+            )
             continue
-        # Map coordinates are in the same recording-local frame as actor states.
-        node_positions = lanelet_geometry.project_nodes(
-            osm,
-            float(next(csv.DictReader((Path(os.environ["GEOTRANSFER_SOURCE"]) / f"data/{int(spec['recording']):02d}_recordingMeta.csv").open(newline="")))["xUtmOrigin"]),
-            float(next(csv.DictReader((Path(os.environ["GEOTRANSFER_SOURCE"]) / f"data/{int(spec['recording']):02d}_recordingMeta.csv").open(newline="")))["yUtmOrigin"]),
-        )
+        boundary_nodes = ways[members["left"]]["nodes"] + ways[members["right"]]["nodes"]
+        if any(node not in node_positions for node in boundary_nodes):
+            coverage_failures.append(
+                {"relation_id": int(relation.get("id")), "reason": "crosswalk_boundary_node_missing"}
+            )
+            continue
         points = [node_positions[node] for node in ways[members["left"]]["nodes"]]
         points += [node_positions[node] for node in reversed(ways[members["right"]]["nodes"])]
         polygon = Polygon(points)
         polygon = polygon if polygon.is_valid else polygon.buffer(0)
+        if polygon.is_empty or not polygon.is_valid:
+            coverage_failures.append(
+                {"relation_id": int(relation.get("id")), "reason": "crosswalk_geometry_invalid"}
+            )
+            continue
         intersecting = [step for step, box in ego_boxes.items() if polygon.intersects(box)]
         if intersecting:
             crosswalks.append({"id": int(relation.get("id")), "ego_box_intersection_steps": intersecting})
 
+    route_regulatory_refs: dict[int, set[int]] = defaultdict(set)
+    for lane_id in route_occupied_lane_ids:
+        lane_relation = lanelet_relations.get(int(lane_id))
+        if lane_relation is None:
+            coverage_failures.append(
+                {"lanelet_id": int(lane_id), "reason": "route_lanelet_relation_missing"}
+            )
+            continue
+        for member in lane_relation.findall("member"):
+            if member.get("role") != "regulatory_element" or member.get("type") != "relation":
+                continue
+            regulatory_id = int(member.get("ref"))
+            if regulatory_id not in regulatory_elements:
+                coverage_failures.append(
+                    {
+                        "lanelet_id": int(lane_id),
+                        "relation_id": regulatory_id,
+                        "reason": "route_regulatory_relation_missing",
+                    }
+                )
+                continue
+            route_regulatory_refs[regulatory_id].add(int(lane_id))
+
     regs = []
     roles_by_lane: dict[int, set[str]] = defaultdict(set)
-    for relation in osm.findall("relation"):
+    route_linked_controls = []
+    route_linked_stop_signs = set()
+    for regulatory_id, relation in regulatory_elements.items():
         relation_tags = tags(relation)
-        if relation_tags.get("type") != "regulatory_element":
-            continue
         members = []
+        way_members = []
+        missing_regulatory_ways = []
         for member in relation.findall("member"):
-            if member.get("type") != "relation":
-                continue
-            lane_id = int(member.get("ref"))
             role = member.get("role", "")
-            roles_by_lane[lane_id].add(role)
-            members.append({"lanelet_id": lane_id, "role": role})
+            if member.get("type") == "relation":
+                lane_id = int(member.get("ref"))
+                roles_by_lane[lane_id].add(role)
+                members.append({"lanelet_id": lane_id, "role": role})
+            elif member.get("type") == "way":
+                way_id = int(member.get("ref"))
+                if way_id not in ways:
+                    missing_regulatory_ways.append(
+                        {
+                            "relation_id": int(regulatory_id),
+                            "way_id": way_id,
+                            "reason": "regulatory_way_missing",
+                        }
+                    )
+                    continue
+                way_members.append(
+                    {"way_id": way_id, "role": role, "tags": ways[way_id]["tags"]}
+                )
         route_members = [row for row in members if row["lanelet_id"] in route_occupied_lane_ids]
-        if route_members:
-            regs.append({"id": int(relation.get("id")), "tags": relation_tags, "route_members": route_members})
+        referenced_route_lanes = sorted(route_regulatory_refs.get(int(regulatory_id), ()))
+        if route_members or referenced_route_lanes:
+            coverage_failures.extend(missing_regulatory_ways)
+            regs.append(
+                {
+                    "id": int(regulatory_id),
+                    "tags": relation_tags,
+                    "route_members": route_members,
+                    "route_reference_lanelet_ids": referenced_route_lanes,
+                    "way_members": way_members,
+                }
+            )
+            for way_member in way_members:
+                way_tags = way_member["tags"]
+                route_linked_controls.append(
+                    {
+                        "regulatory_relation_id": int(regulatory_id),
+                        **way_member,
+                    }
+                )
+                if way_tags.get("type") == "traffic_sign" and way_tags.get("subtype") in ("de206", "stop"):
+                    route_linked_stop_signs.add(int(way_member["way_id"]))
     role_conflict = any(
         {"yield", "right_of_way"}.issubset(roles)
         for lane_id, roles in roles_by_lane.items()
         if lane_id in route_occupied_lane_ids
     )
     conflicts = set()
+    conflict_lookup_failures = []
     for lane_id in route_occupied_lane_ids:
         try:
             conflicts.update(
                 int(other.id)
                 for other in routing.conflicting(native_map.laneletLayer[int(lane_id)])
             )
-        except Exception:
-            continue
+        except Exception as exc:
+            conflict_lookup_failures.append(
+                {"lanelet_id": int(lane_id), "operation": "conflicting", "error": type(exc).__name__}
+            )
+    route_following_failures = [
+        failure
+        for failure in routing_failures
+        if int(failure["lanelet_id"]) in route_occupied_lane_ids
+    ]
     rule_member_lane_ids = {
         int(member["lanelet_id"])
         for relation in regs
         for member in relation["route_members"]
     }
-    potential_conflict = bool(conflicts - rule_member_lane_ids) and not regs
+    potential_conflict = bool(conflicts - rule_member_lane_ids)
+    native_lookup_failures = [
+        failure
+        for failure in conflict_lookup_failures + route_following_failures
+        if int(failure["lanelet_id"]) in route_occupied_lane_ids
+    ]
+    missing_route_lane_geometries = sorted(
+        lane_id for lane_id in route_occupied_lane_ids if lane_id not in lanes or lane_id not in polygons
+    )
+    if missing_route_lane_geometries:
+        coverage_failures.append(
+            {
+                "lanelet_ids": missing_route_lane_geometries,
+                "reason": "route_lanelet_geometry_missing",
+            }
+        )
     evidence = {
-        "coverage_complete": len(ego_states) == 76 and all(
-            ego_lane_by_step.get(step) is not None for step in range(10, 86)
+        "coverage_complete": (
+            len(ego_states) == 76
+            and all(ego_lane_by_step.get(step) is not None for step in range(10, 86))
+            and not coverage_failures
+            and not native_lookup_failures
         ),
         "crosswalk_ego_box_intersection_steps": sorted(
             {step for row in crosswalks for step in row["ego_box_intersection_steps"]}
         ),
         "route_linked_regulatory_relations": regs,
+        "route_linked_stop_signs": sorted(route_linked_stop_signs),
+        "route_linked_control_features": route_linked_controls,
         "regulatory_role_conflict": role_conflict,
         "potential_conflict_without_resolved_control": potential_conflict,
+        "coverage_failures": coverage_failures + native_lookup_failures,
     }
     return {
         "evidence": evidence,
@@ -360,57 +637,38 @@ def map_context(
         "route_occupied_lanelet_ids": sorted(route_occupied_lane_ids),
         "ego_center_lanelet_by_step": {str(k): v for k, v in sorted(ego_lane_by_step.items())},
         "regulatory_relations": regs,
+        "route_linked_control_features": route_linked_controls,
         "regulatory_roles_by_occupied_lanelet": {
             str(lane_id): sorted(roles_by_lane[lane_id])
             for lane_id in sorted(route_occupied_lane_ids)
             if lane_id in roles_by_lane
         },
         "conflicting_lanelet_ids": sorted(conflicts),
+        "coverage_failures": evidence["coverage_failures"],
     }
 
 
-def analyze_case(spec: dict[str, int], source: Path, old_pair: dict[str, Any]) -> dict[str, Any]:
+def analyze_case(
+    spec: dict[str, int],
+    source: Path,
+    old_pair: dict[str, Any],
+    recording_rows: dict[str, Any] | None = None,
+    map_assets: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     rec = int(spec["recording"])
-    recmeta_path = source / f"data/{rec:02d}_recordingMeta.csv"
-    recmeta = next(csv.DictReader(recmeta_path.open(newline="")))
-    osm_path, _ = lanelet_geometry.map_paths(recmeta, rec)
-    roads, lanes = lanelet_geometry.make_roads(recmeta, rec)
-    osm = ET.parse(osm_path).getroot()
-    polygons, _ = lane_polygons(
-        osm,
-        lanes,
-        float(recmeta["xUtmOrigin"]),
-        float(recmeta["yUtmOrigin"]),
-    )
-    native_map, errors = lanelet2.io.loadRobust(
-        str(osm_path), lanelet2.projection.UtmProjector(lanelet2.io.Origin(50.0, 6.0))
-    )
-    if errors:
-        raise RuntimeError(f"Lanelet2 map load errors: {errors}")
-    rules = lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany,
-        lanelet2.traffic_rules.Participants.Vehicle,
-    )
-    routing = lanelet2.routing.RoutingGraph(native_map, rules)
-    following = {
-        int(lane_id): [int(target.id) for target in routing.following(native_map.laneletLayer[int(lane_id)])]
-        for lane_id in lanes
-    }
-    actors = source_actors(spec, source, lanes, polygons)
+    if recording_rows is None:
+        recording_rows = load_ind_recording_rows([spec], source)
+    if map_assets is None:
+        map_assets = load_ind_map_assets(spec, source)
+    analysis = analyze_ind_source_window(spec, source, recording_rows, map_assets)
+    actors = analysis["actors"]
     ego_id = int(spec["ego"])
-    ego = actors[ego_id]
-    ego_valid_steps = [step for step in range(10, 86) if ego["valid"][step]]
+    ego = actors.get(ego_id)
     lead_screens = []
-    for actor_id, actor in sorted(actors.items()):
-        if actor_id == ego_id or actor["type"] != "vehicle" or not actor["states_10_85"]:
-            continue
-        screen = screen_control_lead(
-            ego["states_10_85"],
-            actor["states_10_85"],
-            directed_successors=following,
-        )
-        if screen["disposition"] == "no_observed_lead_exposure":
-            continue
+    for row in analysis["actor_lead_screens"]:
+        actor_id = int(row["track_id"])
+        actor = actors[actor_id]
+        screen = row
         relation_counts = Counter(sample.get("lane_relation", "unknown") for sample in screen["samples"])
         gaps = [sample["signed_gap_m"] for sample in screen["samples"] if sample["signed_gap_m"] is not None]
         relative_speeds = [sample["relative_speed_mps"] for sample in screen["samples"]]
@@ -438,15 +696,14 @@ def analyze_case(spec: dict[str, int], source: Path, old_pair: dict[str, Any]) -
                 "relative_speed_min_max_mps": [min(relative_speeds), max(relative_speeds)] if relative_speeds else None,
             }
         )
-    maps = map_context(spec, actors, osm, lanes, polygons, native_map, routing)
-    disposition = control_disposition(lead_screens, maps["screen"])
+    maps = analysis["map"]
     old_german = old_pair["german"]
     for name, digest in old_german["input_hashes"].items():
         expected = {
-            "recording_meta_csv_sha256": sha(recmeta_path),
-            "tracks_csv_sha256": sha(source / f"data/{rec:02d}_tracks.csv"),
-            "tracks_meta_csv_sha256": sha(source / f"data/{rec:02d}_tracksMeta.csv"),
-            "lanelet2_map_sha256": sha(osm_path),
+            "recording_meta_csv_sha256": sha(map_assets["recording_meta_path"]),
+            "tracks_csv_sha256": sha(recording_rows["tracks_path"]),
+            "tracks_meta_csv_sha256": sha(recording_rows["tracks_meta_path"]),
+            "lanelet2_map_sha256": sha(map_assets["osm_path"]),
         }.get(name)
         if expected is not None and expected != digest:
             raise RuntimeError(f"Pinned W1b {name} differs for recording {rec}")
@@ -454,11 +711,11 @@ def analyze_case(spec: dict[str, int], source: Path, old_pair: dict[str, Any]) -
     return {
         "w1b_scenario_id": spec["scenario_id"],
         "identity": identity,
-        "ego_valid_sample_count_steps10_85": len(ego_valid_steps),
+        "ego_valid_sample_count_steps10_85": analysis["ego_valid_sample_count_steps10_85"],
         "ego_lanelet_by_step": maps["ego_center_lanelet_by_step"],
         "actor_lead_screens": lead_screens,
         "map": maps,
-        "control_disposition": disposition,
+        "control_disposition": analysis["control_disposition"],
         "following_reclassification": False,
         "following_note": "lead exposure is not assigned a braking-response subtype",
         "w1b_source_window_sha256": old_german["input_hashes"],
@@ -470,6 +727,9 @@ def main(output_dir: Path | None = None) -> None:
     protocol = worktree_root() / "docs/protocols/german_us_source_matching_w1c.json"
     if sha(protocol) != PROTOCOL_SHA256:
         raise SystemExit("Committed W1c protocol SHA-256 mismatch")
+    screen_methods = worktree_root() / "docs/protocols/german_us_source_matching_w1c_screen_methods.json"
+    if sha(screen_methods) != SCREEN_METHODS_SHA256:
+        raise SystemExit("Committed W1c screen methods SHA-256 mismatch")
     output_root = workspace / "runs/geographic_failure_multidataset/integration_v1/matching"
     output = output_dir or (output_root / "w1b_regressions")
     if not output.is_absolute():
@@ -512,6 +772,7 @@ def main(output_dir: Path | None = None) -> None:
     receipt = {
         "schema": "geotransfer-gap-w1c-w1b-source-regression-v1",
         "protocol_sha256": PROTOCOL_SHA256,
+        "screen_methods_sha256": SCREEN_METHODS_SHA256,
         "w1b_helper_sha256": W1B_HELPER_SHA256,
         "scope": "two frozen W1b source windows only; no population pairing, model, worker, or native run",
         "cases": cases,

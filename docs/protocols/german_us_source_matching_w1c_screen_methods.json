@@ -1,0 +1,47 @@
+{
+  "schema": "geotransfer-gap-german-us-source-matching-w1c-screen-methods-v1",
+  "status": "frozen_before_w1c_population_gate_outcomes",
+  "base_w1c_protocol_sha256": "5706bfaa235f2b38e37a88f88d6eed2f5ccb18d8ea8f3b1846ba61e523e66f9c",
+  "population": {
+    "womd": "Use only the ten rich candidates with candidate_eligible_for_new_count=true after the adapter has verified the exact 512 raw identities. Their W1a phenotype is a prefilter and may have false negatives.",
+    "germany": "Recheck all exact 411 german_candidate_features windows from the pinned W1a census. Rows outside the frozen control phenotype or the braking_response subtype are task_outside_frozen_scope.",
+    "womd_recording_identity": "Keep the proto's not-represented recording/log ID; do not infer independence."
+  },
+  "womd_lane_association": {
+    "geometry": "Match each valid source actor center to the directed source lane centerline segment with minimum Euclidean distance and compare heading to that segment's directed tangent.",
+    "maximum_centerline_distance_m": 3.5,
+    "maximum_heading_difference_degrees": 25,
+    "ambiguous_nearest_lane_distance_margin_m": 0.25,
+    "ambiguous_or_out_of_bound": "lane_id=null; plausible near-lead evidence is unresolved, never clear.",
+    "directed_successor": "lane A exit_lanes contains B and lane B entry_lanes contains A. Nonreciprocal or missing referenced links are coverage failures for a route lane.",
+    "ego_route_continuity": "Every adjacent valid scored ego sample remains on the same assigned lane or changes by a directly verified reciprocal directed successor; missing lane assignment or unsupported lane transition makes map coverage unavailable."
+  },
+  "candidate_class_precedence": "A WOMD record with both frozen W1a flags is reported with both flags and counted once in the longitudinal_following class, matching the predecessor pair_diagnostic precedence.",
+  "womd_map_evidence": {
+    "route_footprint": "Assigned ego lanes over steps 10-85 using source lane centerlines and directed links.",
+    "stop_sign": "A stop-sign feature is route-linked when its source lane association intersects an assigned ego route lane.",
+    "dynamic_signal": "Record every observed dynamic lane state on an assigned ego route lane during steps 10-85; any such source state is route-linked exposure, with no legal-adjudication claim.",
+    "crosswalk": "Intersect each source-valid ego oriented box with every source crosswalk polygon at the same sample step; require measured positive ego dimensions to claim full footprint coverage.",
+    "potential_conflict": "Two directed lane centerlines with an exact geometric intersection and local crossing angle at least 20 degrees form a possible conflicting movement. Exclude assigned route lanes, their direct successors, and explicit left/right neighbors. With no route-linked stop sign or dynamic signal, classify unresolved because WOMD has no general yield/right-of-way regulatory relation.",
+    "coverage_failure": "Missing ego lane association, invalid/missing route lane geometry, nonreciprocal or missing route links, invalid crosswalk geometry, or missing dynamic-state lane makes the map screen coverage_unavailable unless an independently observed source exposure already establishes exclusion."
+  },
+  "german_map_evidence": {
+    "lane_assignment": "Use original Lanelet2 road/bus-lane polygons and directed centerlines, requiring source position and heading support.",
+    "route_footprint": "Union assigned ego center lanes with Lanelet2 polygons intersecting the source-valid oriented ego footprint for steps 10-85.",
+    "regulatory_links": "Resolve regulatory_element relation members referenced from route Lanelet2 relations, then record their lane roles and referenced sign/line ways. Also retain regulatory elements that directly name an occupied route lane, including maps lacking a reverse reference.",
+    "crosswalk": "Intersect source-valid ego oriented boxes with Lanelet2 crosswalk polygons at the same source step.",
+    "conflict": "Use native Lanelet2 directed conflicting and following relations. A route lookup or graph failure is a map coverage failure, never clear.",
+    "coverage_failure": "Missing assigned route lane geometry/relation, invalid crosswalk geometry, missing referenced route regulatory relation/way, incomplete ego route mapping, or native directed graph lookup failure blocks eligible_clear. Known exposure remains exposure."
+  },
+  "following_and_control": {
+    "control": "Apply the base W1c five-consecutive-sample lead rule only to the frozen W1a control candidate phenotype. Partial actor exposure does not reclassify following.",
+    "following": "Only W1a braking_response rows are in scope. Recheck the frozen lead actor over full steps 10-85 using measured dimensions, the base W1c response rule, and map-directed same-lane/successor support. A second plausible near-lead actor makes response attribution unresolved.",
+    "stop_and_restart": "task_outside_frozen_scope."
+  },
+  "pairing": {
+    "eligibility": "Pair only source-eligible control with control or source-eligible braking_response following with following.",
+    "features": "Call the hash-pinned W1a pair_diagnostic read-only with unchanged features, bins, calipers, geometry class, task family, and deterministic review selector.",
+    "recording_uniqueness": "At most two review pairs per class, with unique WOMD scenario and unique German recording."
+  },
+  "disposition_order": "For a source window, a known exposure is sufficient to exclude even if other map coverage is incomplete. Otherwise map coverage failure, rule/actor ambiguity, eligible clear, or verified braking response are disjoint as specified by base W1c."
+}

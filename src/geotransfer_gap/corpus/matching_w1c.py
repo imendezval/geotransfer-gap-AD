@@ -210,15 +210,17 @@ def screen_control_lead(
 
 def screen_control_map(evidence: Mapping[str, Any]) -> dict[str, Any]:
     """Classify route-linked map context without deciding legal applicability."""
-    if not evidence.get("coverage_complete", False):
-        status = "coverage_unavailable"
-    elif (
+    has_exposure = bool(
         evidence.get("crosswalk_ego_box_intersection_steps")
         or evidence.get("route_linked_regulatory_relations")
         or evidence.get("route_linked_stop_signs")
         or evidence.get("route_linked_signal_states")
-    ):
+        or evidence.get("route_linked_control_features")
+    )
+    if has_exposure:
         status = "exposure"
+    elif not evidence.get("coverage_complete", False):
+        status = "coverage_unavailable"
     elif evidence.get("potential_conflict_without_resolved_control") or evidence.get(
         "regulatory_role_conflict"
     ):
@@ -235,14 +237,22 @@ def screen_control_map(evidence: Mapping[str, Any]) -> dict[str, Any]:
         applicability = "route_linked_not_legal_adjudication"
     elif has_crosswalk:
         applicability = "not_established_from_crosswalk_geometry"
-    elif evidence.get("route_linked_stop_signs") or evidence.get("route_linked_signal_states"):
+    elif (
+        evidence.get("route_linked_stop_signs")
+        or evidence.get("route_linked_signal_states")
+        or evidence.get("route_linked_control_features")
+    ):
         applicability = "not_adjudicated_from_map_presence"
     else:
         applicability = "no_route_linked_rule_evidence"
 
     if evidence.get("route_linked_regulatory_relations"):
         rule_exposure = "route_linked_source_rule"
-    elif evidence.get("route_linked_stop_signs") or evidence.get("route_linked_signal_states"):
+    elif (
+        evidence.get("route_linked_stop_signs")
+        or evidence.get("route_linked_signal_states")
+        or evidence.get("route_linked_control_features")
+    ):
         rule_exposure = "route_linked_control_feature"
     elif has_crosswalk:
         rule_exposure = "route_crosswalk_overlap"
@@ -267,7 +277,11 @@ def screen_control_map(evidence: Mapping[str, Any]) -> dict[str, Any]:
             int(x) for x in evidence.get("route_linked_stop_signs", ())
         ],
         "route_linked_signal_lane_ids": [
-            int(x) for x in evidence.get("route_linked_signal_states", ())
+            int(x.get("lane_id")) if isinstance(x, Mapping) else int(x)
+            for x in evidence.get("route_linked_signal_states", ())
+        ],
+        "route_linked_control_feature_ids": [
+            int(x["way_id"]) for x in evidence.get("route_linked_control_features", ())
         ],
     }
 
