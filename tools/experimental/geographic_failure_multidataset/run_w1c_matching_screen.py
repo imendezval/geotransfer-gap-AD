@@ -892,7 +892,7 @@ def make_report(receipt: dict[str, Any], output_dir: Path) -> str:
         "Map rules, crosswalks, and lead evidence overlap. Rule exposure is recorded separately from applicability; unresolved applicability is not a legal adjudication. This breakdown explains whether a row was withheld by map context, actor evidence, or both.",
         "",
         f"Dropped short-source audit: `{json.dumps(summary['german_dropped_source_observation_audit'], sort_keys=True)}`.",
-        "The audit checks scored target samples that the legacy interpolation helper would discard from raw contiguous chunks with fewer than two target samples, plus metadata and unsupported-class holes. It compares only source-supported samples inside each chunk and does not interpolate over missing frames. Any relevant missing lead evidence is retained as unresolved; the receipt reports whether such a case occurred in this exact 144-window scope.",
+        "The audit checks scored target samples that the legacy interpolation helper would discard from raw contiguous chunks with fewer than two target samples, plus metadata and unsupported-class holes. It compares only source-supported samples inside each chunk and does not interpolate over missing frames. A relevant missing lead sample prevents an otherwise clear or verified actor gate from passing; where known map exposure already excludes the row, the higher-priority disjoint exposure disposition is retained. The receipt reports whether such a case occurred in this exact 144-window scope.",
         "",
         "## Frozen pair funnel",
         "",
