@@ -65,8 +65,8 @@ os.environ.setdefault("GEOTRANSFER_PROJECT", str(MAIN_PROJECT))
 os.environ.setdefault("GEOTRANSFER_BENCH", str(BEHAVIOR_BENCH))
 
 from geotransfer_gap.conversion.binary import read_binary  # noqa: E402
-from geotransfer_gap.maps.lanelet import (  # noqa: E402
-    lanelet_polygon,
+from geotransfer_gap.maps.lanelet import lanelet_polygon  # noqa: E402
+from geotransfer_gap.maps.levelx_lanelet_v1 import (  # noqa: E402
     make_roads_from_path,
     project_nodes,
 )
@@ -148,6 +148,95 @@ def _executor_row_count_policy(manifest_path: Path, manifest: dict[str, Any],
         "protocol_path": str(protocol_path),
         "protocol_sha256": protocol_sha256,
     }
+
+
+def verify_v2_executor_provenance(preflight: dict[str, Any], report: dict[str, Any],
+                                  binding: dict[str, Any], executor: Any,
+                                  executor_path: Path,
+                                  expected_candidate_ids: list[str]) -> dict[str, str] | None:
+    """Check v2 protocol/executor pins while keeping archived v1 receipts readable."""
+    protocol_values = [
+        preflight.get("executor_protocol"), report.get("executor_protocol"),
+        binding.get("executor_protocol"),
+    ]
+    if all(value is None for value in protocol_values):
+        return None
+    if any(value is None for value in protocol_values) or any(
+        value != protocol_values[0] for value in protocol_values[1:]
+    ):
+        raise StageError("executor protocol provenance is missing or inconsistent across v2 receipts")
+    protocol = protocol_values[0]
+    if protocol != "geotransfer-gap-levelx-batch-executor-v2":
+        raise StageError(f"unsupported source executor protocol: {protocol}")
+    protocol_path = executor_path.with_name("batch_executor_v2_protocol.md")
+    executor_sha = sha256(executor_path)
+    protocol_sha = sha256(protocol_path) if protocol_path.is_file() else None
+    protocol_document = preflight.get("executor_protocol_document", {})
+    producer_set_sha = executor.producer_fingerprints_sha256(
+        preflight.get("producer_fingerprints", {})
+    )
+    current_producers = executor.verify_producers()
+    current_producer_set_sha = executor.producer_fingerprints_sha256(current_producers)
+    if (preflight.get("executor_sha256") != executor_sha
+            or preflight.get("executor_protocol_sha256") != protocol_sha
+            or protocol_document.get("sha256") != protocol_sha
+            or preflight.get("producer_fingerprints_sha256") != producer_set_sha
+            or current_producer_set_sha != producer_set_sha):
+        raise StageError("v2 preflight executor/protocol/producer pins do not match current files")
+    source_fields = {
+        key: value for key, value in preflight.items()
+        if key not in {
+            "source_preflight_sha256", "gates", "technical_pass_count",
+            "technical_pass_interpretation",
+        }
+    }
+    source_preflight_sha = executor.canonical_sha256(source_fields)
+    if preflight.get("source_preflight_sha256") != source_preflight_sha:
+        raise StageError("v2 canonical source preflight digest is invalid")
+    gate = preflight.get("gates", {})
+    shared = {
+        "executor_protocol": protocol,
+        "executor_sha256": executor_sha,
+        "executor_protocol_sha256": protocol_sha,
+        "producer_fingerprints_sha256": producer_set_sha,
+        "source_preflight_sha256": source_preflight_sha,
+    }
+    # The v2 executor records the protocol/document/source-preflight pins on
+    # its summarized gate state. Acceptance and launch receipts bind the
+    # executor and producer-set hashes, while the preflight, report, and
+    # binding carry those values for direct verification here.
+    for label, receipt in (("batch report", report), ("native binding", binding)):
+        if any(receipt.get(key) != value for key, value in shared.items()):
+            raise StageError(f"v2 {label} provenance differs from preflight")
+    gate_fields = {
+        "executor_protocol": protocol,
+        "executor_protocol_sha256": protocol_sha,
+        "source_preflight_sha256": source_preflight_sha,
+    }
+    if any(gate.get(key) != value for key, value in gate_fields.items()):
+        raise StageError("v2 launch/acceptance gate does not bind the protocol and source preflight")
+    if (gate.get("cohort_acceptance") != "accepted_exact_manifest_batch"
+            or gate.get("explicit_launch") != "authorized_exact_manifest_batch"
+            or gate.get("may_execute") is not True
+            or gate.get("stage_scope") != "source_conversion_only"):
+        raise StageError("v2 launch/acceptance gate does not grant the exact source-conversion stage")
+    if report.get("execution_scope") != preflight.get("execution_scope") or binding.get("execution_scope") != preflight.get("execution_scope"):
+        raise StageError("v2 execution scope differs across preflight, report, and binding")
+    scope = preflight.get("execution_scope", {})
+    full_ids = scope.get("full_frozen_candidate_ids")
+    selected_ids = scope.get("selected_candidate_ids")
+    if full_ids != expected_candidate_ids or not isinstance(selected_ids, list):
+        raise StageError("v2 execution scope does not retain the exact full frozen candidate order")
+    if selected_ids != full_ids[:len(selected_ids)] or not selected_ids:
+        raise StageError("v2 selected candidates are not a nonempty prefix of the full frozen order")
+    if (report.get("execution_count") != len(selected_ids)
+            or binding.get("selected_candidate_ids") != selected_ids
+            or binding.get("frozen_candidate_ids") != expected_candidate_ids):
+        raise StageError("v2 selected candidate scope differs across report, binding, and manifest")
+    attempt_ids = [item.get("candidate_id") for item in report.get("attempts", [])]
+    if attempt_ids != selected_ids[:len(attempt_ids)]:
+        raise StageError("v2 attempts are not an ordered prefix of the authorized selection")
+    return shared
 
 
 def cached_sha256(path: Path) -> str:
@@ -447,6 +536,11 @@ def verify_stage_inputs(manifest_path: Path, batch_report_path: Path,
         source_window_identity_sha256(identity_from_manifest_row(row, dataset))
         for row in expected_rows
     ]
+    executor_module, executor_module_path = _load_batch_executor_policy_module()
+    executor_provenance = verify_v2_executor_provenance(
+        conversion_preflight, report, binding, executor_module,
+        executor_module_path, expected_candidate_ids,
+    )
     preflight_gates = conversion_preflight.get("gates", {})
     if (conversion_preflight.get("manifest_sha256") != manifest_sha
             or conversion_preflight.get("dataset") != dataset
@@ -525,6 +619,7 @@ def verify_stage_inputs(manifest_path: Path, batch_report_path: Path,
         "batch_report_sha256": sha256(batch_report_path),
         "binding_sha256": sha256(binding_path), "dataset": dataset, "batch": batch,
         "rows": expected_rows, "attempts": attempts,
+        "executor_provenance": executor_provenance,
         "raw_window_receipt": raw_window_receipt,
         "source_resource_cap_policy": source_resource_cap_policy,
         "binding_by_candidate": by_candidate,

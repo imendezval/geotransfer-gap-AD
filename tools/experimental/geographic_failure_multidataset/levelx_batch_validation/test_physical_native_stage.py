@@ -271,6 +271,127 @@ class NativeRunnerSelectionTests(unittest.TestCase):
 
 
 class ExecutorResourcePolicyTests(unittest.TestCase):
+    def test_v2_executor_receipts_bind_protocol_producers_and_prefix_order(self) -> None:
+        executor, executor_path = stage._load_batch_executor_policy_module()
+        producer_receipt = executor.verify_producers()
+        producer_set_sha = executor.producer_fingerprints_sha256(producer_receipt)
+        protocol_document = executor.verify_executor_protocol_document()
+        executor_sha = stage.sha256(executor_path)
+        self.assertIsNone(
+            stage.verify_v2_executor_provenance(
+                {}, {}, {}, executor, executor_path, ["a" * 64]
+            )
+        )
+        full_ids = ["a" * 64, "b" * 64, "c" * 64]
+        selected_ids = full_ids[:1]
+        scope = {
+            "kind": "ordered_prefix_source_conversion_scratch",
+            "full_frozen_candidate_ids": full_ids,
+            "selected_candidate_ids": selected_ids,
+            "scratch_limit": 1,
+        }
+        preflight = {
+            "schema": executor.OUTPUT_SCHEMA,
+            "executor_protocol": executor.EXECUTOR_PROTOCOL,
+            "executor_protocol_sha256": protocol_document["sha256"],
+            "executor_protocol_document": {
+                **protocol_document,
+                "path": "/archived/isolated-worktree/batch_executor_v2_protocol.md",
+            },
+            "executor_sha256": executor_sha,
+            "producer_fingerprints_sha256": producer_set_sha,
+            "mode": "preflight_only", "manifest_path": "/frozen/manifest.json",
+            "manifest_sha256": "1" * 64, "dataset": "round", "batch": "B1",
+            "planned_primary_count": len(full_ids), "execution_count": len(selected_ids),
+            "execution_scope": scope, "denominators": {}, "input_integrity": {},
+            "catalog_receipts": {}, "recording_map_bindings": [],
+            "producer_fingerprints": producer_receipt,
+            "native_diagnostic_contract": {}, "rows": [],
+        }
+        preflight["source_preflight_sha256"] = executor.canonical_sha256(preflight)
+        shared = {
+            "executor_protocol": executor.EXECUTOR_PROTOCOL,
+            "executor_sha256": executor_sha,
+            "executor_protocol_sha256": protocol_document["sha256"],
+            "producer_fingerprints_sha256": producer_set_sha,
+            "source_preflight_sha256": preflight["source_preflight_sha256"],
+        }
+        preflight["gates"] = {
+            "executor_protocol": executor.EXECUTOR_PROTOCOL,
+            "executor_protocol_sha256": protocol_document["sha256"],
+            "source_preflight_sha256": preflight["source_preflight_sha256"],
+            "cohort_acceptance": "accepted_exact_manifest_batch",
+            "explicit_launch": "authorized_exact_manifest_batch",
+            "may_execute": True, "stage_scope": "source_conversion_only",
+            "scratch_scope": {
+                "kind": "ordered_prefix_source_conversion_scratch", "limit": 1,
+                "candidate_ids": selected_ids, "full_frozen_order_retained": True,
+                "native_execution": "not_authorized", "model_execution": "not_authorized",
+            },
+        }
+        report = {
+            **shared, "execution_scope": scope, "execution_count": len(selected_ids),
+            "attempts": [{"candidate_id": selected_ids[0]}],
+        }
+        binding = {
+            **shared, "execution_scope": scope, "selected_candidate_ids": selected_ids,
+            "frozen_candidate_ids": full_ids,
+        }
+        self.assertEqual(
+            stage.verify_v2_executor_provenance(
+                preflight, report, binding, executor, executor_path, full_ids
+            ),
+            shared,
+        )
+        report.pop("executor_protocol")
+        with self.assertRaisesRegex(stage.StageError, "missing or inconsistent"):
+            stage.verify_v2_executor_provenance(
+                preflight, report, binding, executor, executor_path, full_ids
+            )
+        report["executor_protocol"] = executor.EXECUTOR_PROTOCOL
+        preflight["gates"]["may_execute"] = False
+        with self.assertRaisesRegex(stage.StageError, "does not grant the exact source-conversion stage"):
+            stage.verify_v2_executor_provenance(
+                preflight, report, binding, executor, executor_path, full_ids
+            )
+        preflight["gates"]["may_execute"] = True
+
+        full_scope = {
+            "kind": "full_frozen_batch",
+            "full_frozen_candidate_ids": full_ids,
+            "selected_candidate_ids": full_ids,
+            "scratch_limit": None,
+        }
+        preflight["execution_scope"] = full_scope
+        preflight["gates"]["scratch_scope"] = None
+        preflight["source_preflight_sha256"] = executor.canonical_sha256({
+            key: value for key, value in preflight.items()
+            if key not in {
+                "source_preflight_sha256", "gates", "technical_pass_count",
+                "technical_pass_interpretation",
+            }
+        })
+        shared["source_preflight_sha256"] = preflight["source_preflight_sha256"]
+        preflight["gates"]["source_preflight_sha256"] = preflight["source_preflight_sha256"]
+        report["source_preflight_sha256"] = preflight["source_preflight_sha256"]
+        binding["source_preflight_sha256"] = preflight["source_preflight_sha256"]
+        report["execution_scope"] = full_scope
+        report["execution_count"] = len(full_ids)
+        report["attempts"] = [{"candidate_id": candidate_id} for candidate_id in full_ids]
+        binding["execution_scope"] = full_scope
+        binding["selected_candidate_ids"] = full_ids
+        self.assertEqual(
+            stage.verify_v2_executor_provenance(
+                preflight, report, binding, executor, executor_path, full_ids
+            ),
+            shared,
+        )
+        binding["executor_sha256"] = "0" * 64
+        with self.assertRaisesRegex(stage.StageError, "native binding provenance"):
+            stage.verify_v2_executor_provenance(
+                preflight, report, binding, executor, executor_path, full_ids
+            )
+
     def test_exid_v4_caps_come_from_the_pinned_executor_preflight_policy(self) -> None:
         manifest_path = stage.MAIN_PROJECT / "runs/geographic_failure_multidataset/exid_batch_v4/candidate_manifest.json"
         if not manifest_path.is_file():

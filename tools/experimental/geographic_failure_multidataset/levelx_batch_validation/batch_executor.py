@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Preflight a frozen LevelX source batch without evaluating its outcomes.
+"""Run the versioned LevelX v2 batch protocol without evaluating outcomes.
 
-This is a narrow W5 batch boundary. It verifies a catalog's frozen identity,
-inputs, protocol receipts, producer pins, and independence evidence; it does not
-replace the existing converter, map builder, binary reader, or native runner.
+The executor verifies a frozen catalog and its source/provenance gates, then
+invokes the isolated LevelX v1 converter for source conversion only. It never
+launches the native runner or a model.
 """
 
 from __future__ import annotations
@@ -17,11 +17,28 @@ import os
 from pathlib import Path
 import sys
 import subprocess
+import shutil
 from typing import Any
 
 
+def resolve_main_project(project: Path, configured: str | None = None) -> Path:
+    """Resolve the shared checkout from the worktree's git common directory."""
+    if configured:
+        root = Path(configured).expanduser().resolve()
+    else:
+        common = subprocess.check_output(
+            ["git", "-C", str(project), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            text=True,
+        ).strip()
+        common_path = Path(common).resolve()
+        root = common_path.parent if common_path.name == ".git" else project
+    if not (root / "src/geotransfer_gap").is_dir():
+        raise RuntimeError(f"shared project root is invalid: {root}")
+    return root
+
+
 PROJECT = Path(__file__).resolve().parents[4]
-MAIN_PROJECT = PROJECT.parents[3]
+MAIN_PROJECT = resolve_main_project(PROJECT, os.environ.get("GEOTRANSFER_MAIN_PROJECT"))
 sys.path.insert(0, str(PROJECT / "src"))
 from geotransfer_gap.sources.levelx_task_selection import (  # noqa: E402
     independence_conflicts,
@@ -31,6 +48,9 @@ from geotransfer_gap.sources.levelx_task_selection import (  # noqa: E402
 )
 from geotransfer_gap.sources.levelx import LevelXSource  # noqa: E402
 OUTPUT_SCHEMA = "geotransfer-gap-w5-levelx-batch-preflight-v1"
+EXECUTOR_PROTOCOL = "geotransfer-gap-levelx-batch-executor-v2"
+EXECUTOR_PROTOCOL_DOCUMENT = Path(__file__).with_name("batch_executor_v2_protocol.md")
+EXPECTED_EXECUTOR_PROTOCOL_SHA256 = "cb1045a38c9f82f5b376eb858f55525bef6b5d77c34d7341ef29a38b2e5d017f"
 W4_BINDING_SHA256 = "c0563437dd024ba56f6f51c7d5d86f0133fa133f18b8bc283c64cbf2e148d090"
 W5_SELECTION_HELPER_SHA256 = "a8f06ffca664537429f12cfe43cb780fe3e199062daf093c8dd64dae27ae9efd"
 EXPECTED_BEHAVIORBENCH_COMMIT = "805fe04c6977b60c41c92c31f1a5211fbd704f44"
@@ -63,23 +83,38 @@ EXID_V4_MANIFEST_SHA256 = "fb8430418aa60ef897bcef1bb5117ffbb99b829463658ff4c1971
 EXID_V4_ROW_COUNT_PREFLIGHT_SHA256 = "f3a9d8c9558c883bee3e8352e0f494875348b0e78a93330c2d67242891926ec8"
 EXID_V4_MAX_TRACK_ROWS_PER_RECORDING = 1_250_000
 EXID_V4_MAX_TRACK_ROWS_TOTAL = 9_000_000
-W4_PRODUCERS = {
-    "converter": "443c318e72d45a12da8da104a08a72ec8d7fd88244c725d9b63b4dfc4845afc6",
-    "source_adapter": "739c15673ee5d1a052aeda89392394185347f68f1278167e1de466744c154040",
+LEVELX_V1_PRODUCERS = {
+    "levelx_converter": "8369b3f6ce4df9e26aaa1b57d2954b9afe02e3a41a0656ec2235dc767c6a2e95",
+    "levelx_source_adapter": "b494ef69ead33db3e38668c6534b8b26cfc0b18948e9799cdcf5c98942f4b9c3",
     "source_interpolator": "07a0d7bce63bfab3f7a69f50446acc1a7c2f8334cdc043fb83005a92261c1cf1",
-    "lanelet_map_producer": "240efe78b23d8994d92ba466c952e647f6262d0b9d443471d556752523583992",
+    "levelx_lanelet_map_producer": "c903563ae8853562c8862685afc394fde22e59b0defe8f262f0b08489527427d",
+    "shared_scene_helpers": "68d659335b16475d10997ee830138a44a95c12af8353a4d556986f2d3f264b87",
+    "shared_lanelet_geometry_helpers": "5e28d329d81a29e6355a194c204eca0e4f8d16f5f40de48c5b8c8b9da1729352",
+    "configuration": "374a435783cb1739fc4ca6ac93594222be36c93e38efa252d3e3f7f3eef7f9ef",
     "binary_wrapper": "48838bd3d71165113e6d9fb286f30826b635fba3622ad258556b598e7205b439",
     "behaviorbench_writer": "501cb109cb63b18a17cbe3cebcdddf203a115983544e79111a545bbe13066c5f",
     "behaviorbench_reader": "b45ca756d6534c0e5ac315831142eb2b0345a4f16546c5380784cfdc8c952f65",
 }
 PRODUCER_PATHS = {
-    "converter": PROJECT / "src/geotransfer_gap/conversion/pipeline.py",
-    "source_adapter": PROJECT / "src/geotransfer_gap/sources/levelx.py",
+    "levelx_converter": PROJECT / "src/geotransfer_gap/conversion/levelx_pipeline_v1.py",
+    "levelx_source_adapter": PROJECT / "src/geotransfer_gap/sources/levelx.py",
     "source_interpolator": PROJECT / "src/geotransfer_gap/sources/ind.py",
-    "lanelet_map_producer": PROJECT / "src/geotransfer_gap/maps/lanelet.py",
+    "levelx_lanelet_map_producer": PROJECT / "src/geotransfer_gap/maps/levelx_lanelet_v1.py",
+    "shared_scene_helpers": PROJECT / "src/geotransfer_gap/conversion/pipeline.py",
+    "shared_lanelet_geometry_helpers": PROJECT / "src/geotransfer_gap/maps/lanelet.py",
+    "configuration": PROJECT / "src/geotransfer_gap/config.py",
     "binary_wrapper": PROJECT / "src/geotransfer_gap/conversion/binary.py",
     "behaviorbench_writer": MAIN_PROJECT.parent / "behavior-bench/pufferlib/ocean/drive/drive.py",
     "behaviorbench_reader": MAIN_PROJECT.parent / "behavior-bench/pufferlib/prediction/binary_reader.py",
+}
+VALIDATION_PRODUCER_MAPPING = {
+    "converter": "levelx_converter",
+    "source_adapter": "levelx_source_adapter",
+    "source_interpolator": "source_interpolator",
+    "lanelet_map_producer": "levelx_lanelet_map_producer",
+    "binary_wrapper": "binary_wrapper",
+    "behaviorbench_writer": "behaviorbench_writer",
+    "behaviorbench_reader": "behaviorbench_reader",
 }
 
 
@@ -97,6 +132,17 @@ def digest(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def canonical_sha256(value: Any) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def producer_fingerprints_sha256(receipt: dict[str, dict[str, str]]) -> str:
+    """Hash names and code identities only; omit machine-specific absolute paths."""
+    return canonical_sha256({name: row["sha256"] for name, row in sorted(receipt.items())
+                             if name != "batch_executor_v2"})
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -266,11 +312,13 @@ def _bind_exid_v4_row_budget(
 def verify_producers() -> dict[str, dict[str, str]]:
     receipt = {}
     for name, path in PRODUCER_PATHS.items():
+        if not path.is_file():
+            raise PreflightError(f"pinned producer is missing: {name}: {path}")
         actual = digest(path)
-        expected = W4_PRODUCERS[name]
+        expected = LEVELX_V1_PRODUCERS[name]
         if actual != expected:
             raise PreflightError(
-                f"pinned producer changed: {name} expected={expected} actual={actual}"
+                f"pinned LevelX v1 dependency changed: {name} expected={expected} actual={actual}"
             )
         receipt[name] = {"path": str(path), "sha256": actual}
     helper = PROJECT / "src/geotransfer_gap/sources/levelx_task_selection.py"
@@ -280,7 +328,64 @@ def verify_producers() -> dict[str, dict[str, str]]:
     receipt["source_identity_independence_helper"] = {
         "path": str(helper), "sha256": actual_helper
     }
+    executable = shutil.which("cs2cs")
+    if not executable:
+        raise PreflightError("required LevelX map projection executable cs2cs is missing")
+    executable_path = Path(executable).resolve()
+    version_result = subprocess.run(
+        [str(executable_path), "--version"], text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+    )
+    version = next((line.strip() for line in version_result.stdout.splitlines() if line.strip()), "")
+    if not version.startswith("Rel. "):
+        raise PreflightError("could not identify the cs2cs/PROJ runtime used by LevelX maps")
+    receipt["map_projection_runtime"] = {
+        "path": str(executable_path), "sha256": digest(executable_path),
+        "version_line": version,
+    }
+    executor_path = Path(__file__).resolve()
+    receipt["batch_executor_v2"] = {
+        "path": str(executor_path), "sha256": digest(executor_path),
+        "protocol": EXECUTOR_PROTOCOL,
+    }
     return receipt
+
+
+def verify_executor_protocol_document() -> dict[str, str]:
+    actual = require_digest(
+        EXECUTOR_PROTOCOL_DOCUMENT, EXPECTED_EXECUTOR_PROTOCOL_SHA256,
+        "v2 executor protocol document",
+    )
+    return {"path": str(EXECUTOR_PROTOCOL_DOCUMENT.resolve()), "sha256": actual}
+
+
+def verify_validation_provenance(validation: dict[str, Any],
+                                 preflight: dict[str, Any]) -> dict[str, Any]:
+    """Bind the converter's public seven-key provenance to this preflight pin set."""
+    if (validation.get("levelx_entrypoint_version") != "v1"
+            or validation.get("levelx_entrypoint_module")
+            != "geotransfer_gap.conversion.levelx_pipeline_v1"):
+        raise BatchIntegrityError("validation does not identify the pinned LevelX v1 entry point")
+    reported = validation.get("producer_fingerprints")
+    if not isinstance(reported, dict) or set(reported) != set(VALIDATION_PRODUCER_MAPPING):
+        raise BatchIntegrityError("validation producer fingerprints do not match the seven-key LevelX v1 contract")
+    pinned = preflight.get("producer_fingerprints", {})
+    for report_name, pin_name in VALIDATION_PRODUCER_MAPPING.items():
+        actual = reported.get(report_name)
+        expected = pinned.get(pin_name)
+        if not isinstance(actual, dict) or not isinstance(expected, dict):
+            raise BatchIntegrityError(f"validation producer pin is missing: {report_name}")
+        if (actual.get("sha256") != expected.get("sha256")
+                or Path(str(actual.get("path", ""))).resolve()
+                != Path(str(expected.get("path", ""))).resolve()):
+            raise BatchIntegrityError(f"validation producer fingerprint mismatch: {report_name}")
+    return {
+        "entrypoint_version": validation["levelx_entrypoint_version"],
+        "entrypoint_module": validation["levelx_entrypoint_module"],
+        "producer_fingerprints": {
+            name: reported[name] for name in VALIDATION_PRODUCER_MAPPING
+        },
+    }
 
 
 def verify_native_diagnostic_contract() -> dict[str, Any]:
@@ -809,9 +914,30 @@ def verify_batch_files(
 
 def gate_receipts(acceptance_path: Path | None, launch_path: Path | None,
                   manifest_sha256: str, protocol_sha256: str, dataset: str, batch: str,
-                  candidate_ids: list[str], scan_receipt_sha256: str | None = None) -> dict[str, Any]:
+                  candidate_ids: list[str], scan_receipt_sha256: str | None = None,
+                  scratch_limit: int | None = None,
+                  executor_sha256: str | None = None,
+                  producer_fingerprints_sha256: str | None = None,
+                  executor_protocol_sha256: str | None = None,
+                  source_preflight_sha256: str | None = None) -> dict[str, Any]:
+    if scratch_limit is not None and not 1 <= int(scratch_limit) < len(candidate_ids):
+        raise PreflightError("scratch limit must select a nonempty proper prefix of the frozen batch")
+    selected_ids = candidate_ids if scratch_limit is None else candidate_ids[:int(scratch_limit)]
+    scratch_scope = None if scratch_limit is None else {
+        "kind": "ordered_prefix_source_conversion_scratch",
+        "limit": int(scratch_limit),
+        "candidate_ids": selected_ids,
+        "full_frozen_order_retained": True,
+        "native_execution": "not_authorized",
+        "model_execution": "not_authorized",
+    }
     state = {"cohort_acceptance": "not_supplied", "explicit_launch": "not_supplied",
-             "may_execute": False}
+             "may_execute": False, "executor_protocol": EXECUTOR_PROTOCOL,
+             "scratch_scope": scratch_scope,
+             "executor_protocol_sha256": executor_protocol_sha256,
+             "source_preflight_sha256": source_preflight_sha256}
+    if not executor_sha256 or not producer_fingerprints_sha256 or not executor_protocol_sha256 or not source_preflight_sha256:
+        raise PreflightError("v2 execution requires executor, protocol, producer-set, and source-preflight fingerprints")
     if acceptance_path:
         acceptance = read_json(acceptance_path)
         if acceptance.get("status") != "accepted" or acceptance.get("manifest_sha256") != manifest_sha256:
@@ -824,6 +950,16 @@ def gate_receipts(acceptance_path: Path | None, launch_path: Path | None,
             raise PreflightError("cohort acceptance does not bind the exact source scan receipt")
         if acceptance.get("candidate_ids") != candidate_ids:
             raise PreflightError("cohort acceptance candidate order differs from frozen batch")
+        if acceptance.get("executor_protocol") != EXECUTOR_PROTOCOL or acceptance.get("executor_sha256") != executor_sha256:
+            raise PreflightError("cohort acceptance does not bind the v2 executable protocol")
+        if acceptance.get("producer_fingerprints_sha256") != producer_fingerprints_sha256:
+            raise PreflightError("cohort acceptance does not bind the LevelX v1 producer set")
+        if acceptance.get("executor_protocol_sha256") != executor_protocol_sha256:
+            raise PreflightError("cohort acceptance does not bind the v2 protocol document")
+        if acceptance.get("source_preflight_sha256") != source_preflight_sha256:
+            raise PreflightError("cohort acceptance does not bind the exact verified source preflight")
+        if acceptance.get("scratch_scope") != scratch_scope:
+            raise PreflightError("cohort acceptance scratch scope differs from the requested ordered prefix")
         state["cohort_acceptance"] = "accepted_exact_manifest_batch"
     if launch_path:
         launch = read_json(launch_path)
@@ -835,11 +971,22 @@ def gate_receipts(acceptance_path: Path | None, launch_path: Path | None,
             raise PreflightError("launch receipt does not bind the supplied acceptance receipt")
         if launch.get("dataset") != dataset or launch.get("batch") != batch or launch.get("candidate_ids") != candidate_ids:
             raise PreflightError("launch authorization dataset/batch/candidate order mismatch")
+        if launch.get("executor_protocol") != EXECUTOR_PROTOCOL or launch.get("executor_sha256") != executor_sha256:
+            raise PreflightError("launch authorization does not bind the v2 executable protocol")
+        if launch.get("producer_fingerprints_sha256") != producer_fingerprints_sha256:
+            raise PreflightError("launch authorization does not bind the LevelX v1 producer set")
+        if launch.get("executor_protocol_sha256") != executor_protocol_sha256:
+            raise PreflightError("launch authorization does not bind the v2 protocol document")
+        if launch.get("source_preflight_sha256") != source_preflight_sha256:
+            raise PreflightError("launch authorization does not bind the exact verified source preflight")
+        if launch.get("scratch_scope") != scratch_scope:
+            raise PreflightError("launch scratch scope differs from the requested ordered prefix")
         if int(launch.get("worker_processes", 0)) != 1 or int(launch.get("numeric_threads", 0)) != 1:
             raise PreflightError("W5 batch launch must use one worker and one numeric thread")
         state["explicit_launch"] = "authorized_exact_manifest_batch"
         state["stage_scope"] = launch["stage_scope"]
     state["may_execute"] = state["cohort_acceptance"] == "accepted_exact_manifest_batch" and state["explicit_launch"] == "authorized_exact_manifest_batch"
+    state["selected_candidate_ids"] = selected_ids
     return state
 
 
@@ -873,7 +1020,7 @@ def status_ledger(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _conversion_scene_files(candidate_root: Path) -> tuple[Path, Path, Path]:
+def _conversion_scene_files(candidate_root: Path) -> tuple[Path, Path, Path, Path]:
     testing = candidate_root / "testing"
     scenes = sorted(testing.glob("*.json"))
     scenes = [path for path in scenes if path.name != "validation.json"]
@@ -881,9 +1028,10 @@ def _conversion_scene_files(candidate_root: Path) -> tuple[Path, Path, Path]:
         raise BatchIntegrityError(f"conversion must emit exactly one scene JSON, found {len(scenes)}")
     binary = testing / "map_000000.bin"
     validation = testing / "validation.json"
-    if not binary.is_file() or not validation.is_file():
-        raise BatchIntegrityError("conversion did not emit the expected binary and validation receipt")
-    return scenes[0], binary, validation
+    manifest = testing / "manifest.csv"
+    if not binary.is_file() or not validation.is_file() or not manifest.is_file():
+        raise BatchIntegrityError("conversion did not emit the expected binary, manifest, and validation receipt")
+    return scenes[0], binary, validation, manifest
 
 
 def _preserve_integrity_abort(output: Path, preflight: dict[str, Any], dataset: str,
@@ -898,6 +1046,11 @@ def _preserve_integrity_abort(output: Path, preflight: dict[str, Any], dataset: 
     attempts.append(attempt)
     abort = {
         "schema": OUTPUT_SCHEMA, "status": "batch_hard_stop_integrity_mismatch",
+        "executor_protocol": EXECUTOR_PROTOCOL,
+        "executor_sha256": preflight["executor_sha256"],
+        "executor_protocol_sha256": preflight["executor_protocol_sha256"],
+        "producer_fingerprints_sha256": preflight["producer_fingerprints_sha256"],
+        "source_preflight_sha256": preflight["source_preflight_sha256"],
         "failed_candidate_id": row["candidate_id"], "batch_rank": batch_rank,
         "reason": str(exc), "partial_attempts_preserved": len(attempts),
         "remaining_candidates_not_started": planned_count - batch_rank,
@@ -906,9 +1059,15 @@ def _preserve_integrity_abort(output: Path, preflight: dict[str, Any], dataset: 
     (output / "batch_abort.json").write_text(json.dumps(abort, indent=2, sort_keys=True) + "\n")
     partial_report = {
         "schema": OUTPUT_SCHEMA, "mode": "source_conversion_aborted_integrity",
+        "executor_protocol": EXECUTOR_PROTOCOL,
+        "executor_sha256": preflight["executor_sha256"],
+        "executor_protocol_sha256": preflight["executor_protocol_sha256"],
+        "producer_fingerprints_sha256": preflight["producer_fingerprints_sha256"],
+        "source_preflight_sha256": preflight["source_preflight_sha256"],
         "manifest_sha256": preflight["manifest_sha256"],
         "dataset": dataset, "batch": batch,
         "attempt_count": len(attempts), "planned_primary_count": planned_count,
+        "execution_scope": preflight.get("execution_scope"),
         "hard_stop": abort, "attempts": attempts,
         "technical_pass_count": 0, "native_execution": "not_run",
     }
@@ -917,7 +1076,7 @@ def _preserve_integrity_abort(output: Path, preflight: dict[str, Any], dataset: 
 
 def _build_native_binding_row(row: dict[str, Any], candidate_root: Path,
                               scene_path: Path, binary_path: Path,
-                              validation_path: Path) -> dict[str, Any]:
+                              validation_path: Path, manifest_path: Path) -> dict[str, Any]:
     from geotransfer_gap.conversion.binary import read_binary
 
     scene = read_json(scene_path)
@@ -930,17 +1089,34 @@ def _build_native_binding_row(row: dict[str, Any], candidate_root: Path,
     if validation.get("binary_sha256") != digest(binary_path):
         raise BatchIntegrityError("converter binary hash differs from the exact output file")
     adapter_context = validation["source_adapter"]
+    if adapter_context.get("dataset_identity") != {"dataset": row["dataset"], "version": row["version"]}:
+        raise BatchIntegrityError("converted source adapter release identity differs from frozen row")
     map_registration = adapter_context["map_registration"]
     source_files = {
         "tracks_csv": row["tracks"], "tracks_meta_csv": row["tracks_meta"],
         "recording_meta_csv": row["recording_meta"],
         "source_lanelet2": row["lanelet"], "source_opendrive": row["opendrive"],
     }
+    expected_source_hashes = {
+        "tracks_csv_sha256": row["tracks"][1],
+        "tracks_meta_csv_sha256": row["tracks_meta"][1],
+        "recording_meta_csv_sha256": row["recording_meta"][1],
+    }
+    for key, expected in expected_source_hashes.items():
+        if adapter_context.get("source_files", {}).get(key) != expected:
+            raise BatchIntegrityError(f"converted adapter source identity differs from manifest: {key}")
+    for key, pair in (("lanelet2_path", row["lanelet"]),
+                      ("opendrive_path", row["opendrive"])):
+        if map_registration.get(key) != str(pair[0]) or map_registration.get(key.replace("path", "sha256")) != pair[1]:
+            raise BatchIntegrityError(f"converted adapter map identity differs from manifest: {key}")
     actors = []
     for index, (obj, encoded) in enumerate(zip(scene["objects"], binary["objects"])):
         mask = [int(bool(value)) for value in obj["valid"]]
         dim = validation["source_dimensions"]["per_actor"]
         source_dim = next(item for item in dim if int(item["id"]) == int(obj["id"]))
+        mask_identity_equal = mask == [int(bool(v)) for v in encoded["traj_valid"]]
+        if not mask_identity_equal:
+            raise BatchIntegrityError(f"converted JSON/BIN source mask differs for actor {obj['id']}")
         actors.append({
             "source_id": int(obj["id"]), "binary_index": index,
             "source_class": source_dim["source_class"],
@@ -951,13 +1127,14 @@ def _build_native_binding_row(row: dict[str, Any], candidate_root: Path,
             "binary_dimensions_m": {"length": float(encoded["length"]), "width": float(encoded["width"])},
             "source_valid_sample_count": sum(mask),
             "source_mask_sha256": source_mask_sha256(mask),
-            "mask_identity_equal": mask == [int(bool(v)) for v in encoded["traj_valid"]],
+            "mask_identity_equal": mask_identity_equal,
         })
     files = {name: {"path": str(path), "sha256": sha} for name, (path, sha) in source_files.items()}
     files.update({
         "scene_json": {"path": str(scene_path), "sha256": digest(scene_path)},
         "binary": {"path": str(binary_path), "sha256": digest(binary_path)},
         "validation_json": {"path": str(validation_path), "sha256": digest(validation_path)},
+        "manifest_csv": {"path": str(manifest_path), "sha256": digest(manifest_path)},
     })
     ego = scene["objects"][0]
     source_map = {
@@ -1001,7 +1178,13 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
     if not gates["may_execute"] or gates.get("stage_scope") != "source_conversion_only":
         raise PreflightError("source conversion requires independent cohort acceptance and explicit launch")
     manifest = read_json(args.manifest.resolve())
-    rows = normalize_batch(manifest, args.dataset, args.batch, args.manifest.resolve().parent)
+    frozen_rows = normalize_batch(manifest, args.dataset, args.batch, args.manifest.resolve().parent)
+    execution_scope = preflight["execution_scope"]
+    full_ids = [row["candidate_id"] for row in frozen_rows]
+    selected_ids = execution_scope["selected_candidate_ids"]
+    if execution_scope["full_frozen_candidate_ids"] != full_ids or selected_ids != full_ids[:len(selected_ids)]:
+        raise PreflightError("preflight execution scope is not an ordered prefix of the frozen batch")
+    rows = frozen_rows[:len(selected_ids)]
     source_root = args.source_root.resolve()
     if not source_root.is_dir():
         raise PreflightError(f"LevelX source root is missing: {source_root}")
@@ -1036,7 +1219,7 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
         cell_name = f"{batch_rank:02d}_{row['candidate_id'][:16]}"
         candidate_root = args.output / "candidates" / cell_name
         candidate_root.parent.mkdir(exist_ok=True)
-        command = [str(PYTHON_BIN), str(PROJECT / "src/geotransfer_gap/conversion/pipeline.py"),
+        command = [str(PYTHON_BIN), str(PROJECT / "src/geotransfer_gap/conversion/levelx_pipeline_v1.py"),
                    "--recording", str(row["recording"]), "--ego", str(row["ego_id"]),
                    "--first-frame", str(row["first_frame"]), "--levelx-dataset", args.dataset,
                    "--source-root", str(source_root), "--output-root", str(candidate_root),
@@ -1044,6 +1227,11 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
         stdout_path = candidate_root.with_suffix(".stdout.log")
         stderr_path = candidate_root.with_suffix(".stderr.log")
         attempt = {
+            "executor_protocol": EXECUTOR_PROTOCOL,
+            "executor_sha256": preflight["executor_sha256"],
+            "executor_protocol_sha256": preflight["executor_protocol_sha256"],
+            "producer_fingerprints_sha256": preflight["producer_fingerprints_sha256"],
+            "source_preflight_sha256": preflight["source_preflight_sha256"],
             "candidate_id": row["candidate_id"], "batch_rank": batch_rank,
             "identity": {k: row[k] for k in ("dataset", "version", "site", "recording", "ego_id", "family", "first_frame", "last_frame")},
             "command": command, "returncode": None,
@@ -1068,8 +1256,9 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
             attempt["stage_status"]["trajectory_reconstruction"] = "failed"
         else:
             try:
-                scene_path, binary_path, validation_path = _conversion_scene_files(candidate_root)
+                scene_path, binary_path, validation_path, manifest_path = _conversion_scene_files(candidate_root)
                 validation = read_json(validation_path)
+                producer_provenance = verify_validation_provenance(validation, preflight)
                 scene = read_json(scene_path)
                 expected_ids = {int(row["ego_id"]), *(int(x) for x in row["context_ids"])}
                 actual_ids = {int(obj["id"]) for obj in scene["objects"]}
@@ -1095,12 +1284,14 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
                         "binary_integrity": "passed_converter_binary_round_trip",
                     },
                     "source_adapter": adapter,
+                    "levelx_producer_provenance": producer_provenance,
                     "source_validity": source_validity,
                     "source_dimensions": source_dims,
                     "scene_actor_ids_in_binary_order": [int(obj["id"]) for obj in scene["objects"]],
                     "scene_json": {"path": str(scene_path), "sha256": digest(scene_path)},
                     "binary": {"path": str(binary_path), "sha256": digest(binary_path)},
                     "validation_json": {"path": str(validation_path), "sha256": digest(validation_path)},
+                    "manifest_csv": {"path": str(manifest_path), "sha256": digest(manifest_path)},
                     "technical_pass": False,
                     "technical_pass_note": "conversion completion is not the full W5 technical gate",
                 })
@@ -1110,11 +1301,12 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
                     if not ego_mask or ego_mask.get("mask_sha256") != row["ego_source_mask_sha256"]:
                         raise BatchIntegrityError("converted ego interpolation mask differs from frozen catalog")
                 binding_row = _build_native_binding_row(row, candidate_root,
-                                                        scene_path, binary_path, validation_path)
+                                                        scene_path, binary_path, validation_path,
+                                                        manifest_path)
                 native_binding_rows.append(binding_row)
             except Exception as exc:
                 _preserve_integrity_abort(args.output, preflight, args.dataset, args.batch,
-                                          row, batch_rank, attempt, attempts, len(rows), exc)
+                                          row, batch_rank, attempt, attempts, len(frozen_rows), exc)
                 raise BatchIntegrityError(f"batch stopped after preserving partial artifacts: {exc}") from exc
         attempt_path = candidate_root.parent / f"{cell_name}.attempt.json"
         attempt_path.write_text(json.dumps(attempt, indent=2, sort_keys=True) + "\n")
@@ -1122,18 +1314,34 @@ def convert_batch(args: argparse.Namespace) -> dict[str, Any]:
     binding_path = args.output / "native_input_binding.json"
     binding = {
         "schema": "geotransfer-gap-w5-levelx-source-native-binding-v1",
+        "executor_protocol": EXECUTOR_PROTOCOL,
+        "executor_sha256": preflight["executor_sha256"],
+        "executor_protocol_sha256": preflight["executor_protocol_sha256"],
+        "producer_fingerprints_sha256": preflight["producer_fingerprints_sha256"],
+        "source_preflight_sha256": preflight["source_preflight_sha256"],
         "purpose": "provenance-bound diagnostic input for later, separately authorized existing W4 GOAL_CONTINUE Expert replay",
         "manifest_sha256": preflight["manifest_sha256"],
         "protocol_sha256": preflight["input_integrity"]["protocol_sha256"],
         "dataset": args.dataset, "batch": args.batch,
         "windows": native_binding_rows,
         "not_run": True,
+        "frozen_candidate_ids": full_ids,
+        "selected_candidate_ids": selected_ids,
+        "execution_scope": execution_scope,
     }
     binding_path.write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n")
     report = {
         "schema": OUTPUT_SCHEMA, "mode": "source_conversion_only",
+        "executor_protocol": EXECUTOR_PROTOCOL,
+        "executor_sha256": preflight["executor_sha256"],
+        "executor_protocol_sha256": preflight["executor_protocol_sha256"],
+        "producer_fingerprints_sha256": preflight["producer_fingerprints_sha256"],
+        "source_preflight_sha256": preflight["source_preflight_sha256"],
         "manifest_sha256": preflight["manifest_sha256"],
         "dataset": args.dataset, "batch": args.batch,
+        "planned_primary_count": len(frozen_rows),
+        "execution_count": len(rows),
+        "execution_scope": execution_scope,
         "attempt_count": len(attempts),
         "completed_conversion_count": sum(a["attempt_status"] == "conversion_output_captured" for a in attempts),
         "failed_or_review_blocked_count": sum(a["attempt_status"] != "conversion_output_captured" for a in attempts),
@@ -1233,39 +1441,66 @@ def preflight_manifest(args: argparse.Namespace) -> dict[str, Any]:
         rows, protocol_path, protocol_expected, sidecars, row_count_policy
     )
     producer_receipt = verify_producers()
+    protocol_document_receipt = verify_executor_protocol_document()
+    executor_sha = digest(Path(__file__).resolve())
+    producer_set_sha = producer_fingerprints_sha256(producer_receipt)
     recording_bindings = _verify_recording_and_map_bindings(rows)
     native_contract = verify_native_diagnostic_contract()
     catalog_receipts = verify_exid_receipts(manifest, sidecars, protocol_expected) if args.dataset == "exid" else scan_receipt
-    acceptance = gate_receipts(args.acceptance.resolve() if args.acceptance else None,
-                               args.launch.resolve() if args.launch else None,
-                               manifest_sha, file_receipt["protocol_sha256"], args.dataset,
-                               args.batch, [row["candidate_id"] for row in rows],
-                               scan_receipt.get("sha256") if isinstance(scan_receipt, dict) else None)
-    return {
+    full_candidate_ids = [row["candidate_id"] for row in rows]
+    scratch_limit = getattr(args, "scratch_limit", None)
+    selected_candidate_ids = full_candidate_ids if scratch_limit is None else full_candidate_ids[:int(scratch_limit)]
+    execution_scope = {
+        "kind": "full_frozen_batch" if scratch_limit is None else "ordered_prefix_source_conversion_scratch",
+        "full_frozen_candidate_ids": full_candidate_ids,
+        "selected_candidate_ids": selected_candidate_ids,
+        "scratch_limit": scratch_limit,
+    }
+    denominators = {
+        "dataset_primary_count": len(rows),
+        "batch_primary_count": len(rows),
+        "sites": {str(site): sum(int(row["site"]) == site for row in rows)
+                  for site in sorted({int(row["site"]) for row in rows})},
+        "recordings": {str(recording): sum(int(row["recording"]) == recording for row in rows)
+                       for recording in sorted({int(row["recording"]) for row in rows})},
+        "families": {family: sum(row["family"] == family for row in rows)
+                     for family in sorted({row["family"] for row in rows})},
+    }
+    source_preflight = {
         "schema": OUTPUT_SCHEMA,
+        "executor_protocol": EXECUTOR_PROTOCOL,
+        "executor_protocol_sha256": protocol_document_receipt["sha256"],
+        "executor_protocol_document": protocol_document_receipt,
+        "executor_sha256": executor_sha,
+        "producer_fingerprints_sha256": producer_set_sha,
         "mode": "preflight_only",
         "manifest_path": str(manifest_path),
         "manifest_sha256": manifest_sha,
         "dataset": args.dataset,
         "batch": args.batch,
         "planned_primary_count": len(rows),
-        "denominators": {
-            "dataset_primary_count": len(rows),
-            "batch_primary_count": len(rows),
-            "sites": {str(site): sum(int(row["site"]) == site for row in rows)
-                      for site in sorted({int(row["site"]) for row in rows})},
-            "recordings": {str(recording): sum(int(row["recording"]) == recording for row in rows)
-                           for recording in sorted({int(row["recording"]) for row in rows})},
-            "families": {family: sum(row["family"] == family for row in rows)
-                         for family in sorted({row["family"] for row in rows})},
-        },
+        "execution_count": len(selected_candidate_ids),
+        "execution_scope": execution_scope,
+        "denominators": denominators,
         "input_integrity": file_receipt,
         "catalog_receipts": catalog_receipts,
         "recording_map_bindings": recording_bindings,
         "producer_fingerprints": producer_receipt,
         "native_diagnostic_contract": native_contract,
-        "gates": acceptance,
         "rows": [status_ledger(row) for row in rows],
+    }
+    source_preflight_sha = canonical_sha256(source_preflight)
+    acceptance = gate_receipts(args.acceptance.resolve() if args.acceptance else None,
+                               args.launch.resolve() if args.launch else None,
+                               manifest_sha, file_receipt["protocol_sha256"], args.dataset,
+                               args.batch, full_candidate_ids,
+                               scan_receipt.get("sha256") if isinstance(scan_receipt, dict) else None,
+                               scratch_limit, executor_sha, producer_set_sha,
+                               protocol_document_receipt["sha256"], source_preflight_sha)
+    return {
+        **source_preflight,
+        "source_preflight_sha256": source_preflight_sha,
+        "gates": acceptance,
         "technical_pass_count": 0,
         "technical_pass_interpretation": "not_run; preflight success is not a technical pass",
     }
@@ -1372,8 +1607,10 @@ def main() -> int:
     batch.add_argument("--acceptance", type=Path)
     batch.add_argument("--launch", type=Path)
     batch.add_argument("--scan-receipt", type=Path)
+    batch.add_argument("--scratch-limit", type=int,
+                       help="authorize only the exact ordered prefix bound by v2 scratch receipts")
     batch.add_argument("--output", type=Path, required=True)
-    convert = sub.add_parser("convert-source", help="run one accepted frozen batch through the existing converter only")
+    convert = sub.add_parser("convert-source", help="run an accepted frozen batch through the pinned LevelX v1 converter only")
     convert.add_argument("--manifest", type=Path, required=True)
     convert.add_argument("--protocol", type=Path, required=True)
     convert.add_argument("--dataset", choices=("exid", "round"), required=True)
@@ -1381,6 +1618,8 @@ def main() -> int:
     convert.add_argument("--acceptance", type=Path, required=True)
     convert.add_argument("--launch", type=Path, required=True)
     convert.add_argument("--scan-receipt", type=Path)
+    convert.add_argument("--scratch-limit", type=int,
+                         help="authorize only the exact ordered prefix bound by v2 scratch receipts")
     convert.add_argument("--source-root", type=Path, required=True)
     convert.add_argument("--output", type=Path, required=True)
     fixture = sub.add_parser("dry-run-w4", help="check existing accepted W4 fixtures offline")
@@ -1398,7 +1637,8 @@ def main() -> int:
         target = args.output / "preflight.json"
         target.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"output": str(target), "sha256": digest(target),
-                      "mode": result["mode"], "rows": result.get("planned_primary_count", result.get("attempt_count", result.get("fixture_count")))}, indent=2))
+                      "mode": result["mode"],
+                      "rows": result.get("execution_count", result.get("planned_primary_count", result.get("attempt_count", result.get("fixture_count"))))}, indent=2))
     return 0
 
 

@@ -1,5 +1,13 @@
 # W5 shared LevelX batch preflight
 
+## Integration v2 executor
+
+This worktree's `batch_executor.py` implements `geotransfer-gap-levelx-batch-executor-v2` while keeping the v1 JSON structure consumed by the physical-stage reader. The executable and protocol document are pinned together. It invokes only `levelx_pipeline_v1.py` and fingerprints that module, `levelx_lanelet_v1.py`, the LevelX adapter, shared scene/geometry helpers, binary wrapper, source interpolator, BehaviorBench writer/reader, runtime projection tool, and shared selection helper. The exact v2 contract and pin values are in [batch_executor_v2_protocol.md](batch_executor_v2_protocol.md).
+
+V2 gates bind the complete source preflight digest, full frozen candidate order, manifest/protocol/scan receipts, v2 executor and protocol hashes, producer-set hash, and an independent acceptance plus explicit launch. For bounded integration runs, both new receipts bind the same `scratch_scope`; `--scratch-limit 1` can select only the first catalog row while the executor still validates the complete 12-row batch and leaves the manifest unchanged. It refuses to overwrite an existing output, and it records failures or stops on integrity mismatches.
+
+The W4 and representative W5 output comparison helper is `compare_levelx_outputs.py`. It checks scene JSON, binary, and `manifest.csv` byte equality, then compares all other validation fields after dropping only the documented entrypoint and producer-provenance fields. The new validation's seven producer fingerprints, source/map identities, actor order, and masks are recorded in the comparison receipt. New integration outputs are written under `runs/geographic_failure_multidataset/integration_v1/levelx/`; historical output directories remain untouched.
+
 ## Pinned replay revisions
 
 **W5 batch replay is revision-bound.** Use a clean worktree at `197c286a7ccc711548172c7c1f28ae6a510b57a1` for the accepted exiD v4 executor and physical-stage v3/capture. The earlier exiD executor/preflight snapshot is `09a7680614bd6919ea5b0c4d33ce682b0537c1c3`; use it only when reproducing records pinned to that snapshot. For accepted rounD B1 source/native evidence, use `054eaa46b694ba2edb2a5ba4df2b7b61b5a7b952` or the exact revision named by its receipt. The accepted full-window source-row hashing correction is integrated at `b776c0e84d10c20e27202886f9914679e2f142b8` (source correction `7ff58c6068f5905970f6b463f98488791d33b829`). Preserve each frozen manifest, protocol, gate, and prior output during replay.
