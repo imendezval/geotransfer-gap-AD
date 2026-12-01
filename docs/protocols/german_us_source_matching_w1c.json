@@ -1,0 +1,121 @@
+{
+  "schema": "geotransfer-gap-german-us-source-matching-w1c-v1",
+  "status": "prospective_protocol_frozen_for_parent_review_no_population_run",
+  "baseline_commit": "421c154a8b6cb560a8a3e46c7005d58cc86c1fa0",
+  "outcome_blind": true,
+  "prohibited": [
+    "planner or model outputs",
+    "native or simulator execution",
+    "new source cohorts",
+    "historical output writes",
+    "reclassification of partial lead exposure as following",
+    "legal duty inference from geometry or map membership",
+    "interpolation or extrapolation across source-invalid samples"
+  ],
+  "frozen_predecessor_inputs": {
+    "w1a_predeclared_protocol_sha256": "404a4028c84cde683e93a34d48bb98797c91e9f6035d8a7d46f984ab2468e601",
+    "w1a_receipt_sha256": "5c02c088f6b18a068e593cf4ae67aae579f6fe7dd4ab8ebd341e47c4a7a0f0f4",
+    "w1a_us_scan_stage1_sha256": "c88bceb6cdc6bc96438f85789cf340076af422b3e6e33b4212db8109ebdbd22e",
+    "w1a_us_scan_stage2_sha256": "9888e99ee0affaa90060e71af1347ea9b693ffd71fc33d5f5a0e0e17358ff0a7",
+    "w1a_german_census_sha256": "1ea01bebbcfff4a3573685ffcbb8de3c38cd75f7335cb7bdc13f63f8975bd06d",
+    "w1a_candidate_index_sha256": "184d2a7e64ccf1ddabfb0b1443398a7cd158a79873379e903f7a687f5abd4397",
+    "w1a_pairwise_support_sha256": "2c4f4f03961f79dc59fb8eea0704afd27dc7163c395b48a76051f3f16d273686",
+    "w1b_receipt_sha256": "73207a28bb505cfd757016d5b70be649533c3dad8e27ac809fa56f2c736402d3",
+    "w1b_source_gate_sha256": "3b07da95c221c41694dbd92d9add16bd9afbc0defd63cee3572cf72bb2e130b6",
+    "w1b_focus_source_context_sha256": "ef7abcea48826205a82f3e4c85ddeeb9eefcb491b404fc0fc39dbc4678a9b2af",
+    "w1a_pair_diagnostic_helper_sha256": "35a928eb8d5ec03ebfcc8d398af04b9c8d11d7b83e8f2d3af25120e7e41cc62f",
+    "w1a_scan_orchestrator_sha256": "2887595179ae3171178103004b8deb20bc044a95486630376c091681a66e88c0",
+    "w1b_exact_pair_audit_helper_sha256": "617fef3efe530e2d450e6c99ee20027ac9ab8fbfe21068203092768def8ac607",
+    "historical_pilot_builder_sha256": "b031fcf96c9233e22dabcbb757cf744474c69879279c3ad3084e7223b44337da"
+  },
+  "population": {
+    "womd_raw_records": 512,
+    "womd_selected_shards": [1, 10, 19, 29, 38, 47, 57, 66, 76, 85, 94, 104, 113, 122, 132, 141],
+    "womd_stage1_local_indices_inclusive": [0, 7],
+    "womd_stage2_local_indices_inclusive": [8, 31],
+    "womd_stage_record_counts": {"stage1": 128, "stage2": 384},
+    "womd_raw_identity_reverification": "reverify the exact 512 scenario IDs and raw-record hashes against W1a scans; rich W1c phenotype gating is conditional on the frozen ten W1a candidate_eligible_for_new_count rows",
+    "womd_upstream_prefilter_limit": "W1c does not recover source windows excluded by W1a's candidate phenotype flags, old validity/dimension/map restrictions, missing linked files, or prior-sample/identity rules; report this as a possible false-negative bound, not a population-wide absence claim",
+    "womd_rich_candidate_count": 10,
+    "german_feature_windows": 411,
+    "german_cohort_counts": {
+      "frozen_v1_random": 100,
+      "frozen_v1_following": 20,
+      "independent_reserve_random": 272,
+      "independent_reserve_following": 19
+    },
+    "german_historical_anchors": 16,
+    "historical_anchors_role": "separate reference only; never included in the 411-window matching denominator",
+    "new_cohorts": false
+  },
+  "unchanged_w1a_measurement_and_matching": {
+    "common_source_steps": [10, 85],
+    "sample_period_seconds": 0.1,
+    "common_sample_count": 76,
+    "goal_position_step": 85,
+    "goal_radius_m": 2.0,
+    "first_goal_entry_not_before_step": 75,
+    "geometry_class": "cumulative absolute ego heading change through steps10-85; straight at or below 15 degrees; classes must match exactly; the frozen curved_or_turning geometry bin remains eligible for either in-scope task family",
+    "feature_calipers_sha256_source": "frozen W1a predeclared_protocol.json unchanged",
+    "pair_feature_evaluator": "reuse the pinned read-only W1a pair_diagnostic helper after verifying its SHA-256; do not copy, edit, or loosen its bins or calipers",
+    "pair_selection": "same W1a maximum-cardinality review selector, at most two pairs per class, unique WOMD scenario and unique German recording; minimize summed normalized feature distance, then stable scenario ID/window-identity SHA tie order"
+  },
+  "task_scope": {
+    "control": "only rows with the frozen W1a uncontested_control phenotype may proceed to the new source control gate; W1c does not assign that phenotype from a partial lead screen",
+    "following": "only source-verified braking_response following is prospectively shareable; stop_and_restart, constrained_following, crossing, separate turning tasks, rule-bearing and ambiguous task rows remain outside these two classes",
+    "following_label_rule": "a control exposure never becomes a following label; following requires the frozen task actor and a complete source-observed braking response"
+  },
+  "actor_source_gate": {
+    "observations": "use only valid same-step source states; absent or invalid samples stay absent; do not interpolate or extrapolate across gaps",
+    "per_step_evidence": ["lane or verified directed-successor relation", "direction", "signed longitudinal gap", "relative speed along ego heading", "source dimensions and provenance"],
+    "lead_corridor": {
+      "ego_forward_center_m_gt": 0,
+      "absolute_lateral_m_max": 3.5,
+      "absolute_heading_difference_degrees_max": 15,
+      "measured_dimension_signed_gap_m_max": 30,
+      "dimension_unknown_unresolved_center_bound": {"ego_forward_center_m_max": 50, "absolute_lateral_m_max": 10}
+    },
+    "sustained_control_exposure": {
+      "minimum_consecutive_valid_samples": 5,
+      "sample_period_seconds": 0.1,
+      "first_to_last_observation_span_seconds": 0.4,
+      "lane_support": "same directed lane, or a directly verified same-direction successor transition supported by lane geometry and longitudinal ordering",
+      "effect": "withhold uncontested_control only; do not infer braking, following subtype, response, or legal duty"
+    },
+    "short_or_uncertain_evidence": "one to four relevant consecutive samples, any gap that splits an otherwise plausible near-lead episode, unmeasured/imputed dimensions within the conservative center bound, or unresolved lane relation yields unresolved, never clear",
+    "following_response": {
+      "whole_scored_interval_required": true,
+      "valid_ego_and_lead_steps": [10, 85],
+      "directed_same_lane_support_min_fraction": 0.8,
+      "response_interval_lane_relation": "same directed lane or verified direct same-direction successor route at every response step",
+      "lead_speed_drop_mps_min": 2.0,
+      "maximum_deceleration_interval_steps": 15,
+      "ego_speed_drop_mps_min": 1.0,
+      "maximum_ego_response_interval_steps": 15,
+      "dimensions": "measured source length/width required for ego and lead",
+      "route_or_actor_alternative_ambiguity": "unresolved; do not select a convenient actor or route silently"
+    }
+  },
+  "map_source_gate": {
+    "germany": "use original Lanelet2 lane polygons and directed routing for per-step ego/actor lane support; intersect oriented ego boxes with crosswalk polygons; record route/occupied lanelet IDs, direct following/conflict relations, and regulatory-element member roles and referenced signs/stop lines",
+    "womd": "use source lane centerlines and directed entry/exit links, stop-sign lane associations, crosswalk polygons, and dynamic signal states on route lanes; record potential conflicting lane movements",
+    "rule_exposure_is_not_applicability": true,
+    "applicability_values": ["route_linked_not_legal_adjudication", "not_established_from_crosswalk_geometry", "not_adjudicated_from_map_presence", "unresolved", "no_route_linked_rule_evidence", "coverage_unavailable"],
+    "unrepresented_yield_rule": "the WOMD source schema has no general yield/right-of-way regulatory element; a relevant conflicting lane without a represented control is unresolved, never assumed clear",
+    "map_effect": "route-linked crosswalk/control/rule context withholds a clear control disposition; source geometry alone does not assert a legal duty or violation"
+  },
+  "disjoint_dispositions": [
+    "exposure",
+    "coverage_unavailable",
+    "unresolved",
+    "eligible_clear",
+    "eligible_braking_response",
+    "task_outside_frozen_scope"
+  ],
+  "reporting": {
+    "counts": "show W1a phenotype prefilter separately from W1c rich eligibility; report stage1, stage2, 512 identity reverification, 10 rich WOMD candidates, all 411 German windows, pair-feature denominators, and disjoint exclusion/unresolved/coverage counts",
+    "clusters": "report each German site and recording; WOMD recording/log ID is not represented in the local Scenario proto, so independence remains unknown",
+    "stopping_rule": "if no source-eligible pair remains, stop before worker/native work and report bottlenecks; if any fully eligible pair remains, send exact source/map evidence for review before worker/native work",
+    "resources": "pinned project venv; one TFRecord reader; TensorFlow/OpenMP/BLAS thread counts one; no model, downloads, cache, prefetch, or native execution"
+  }
+}
