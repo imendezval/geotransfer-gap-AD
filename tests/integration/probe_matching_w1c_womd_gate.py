@@ -82,6 +82,14 @@ def main() -> None:
     assert clear_result["map"]["screen"]["disposition"] == "eligible_clear"
     assert clear_result["source_disposition"] == "eligible_clear"
 
+    out_of_interval_actor = candidate(actors={1: actor(), 2: actor(valid_steps=range(0, 6))})
+    out_of_interval_result = screen_womd_candidate(out_of_interval_actor)
+    assert out_of_interval_result["source_disposition"] == "eligible_clear"
+    assert out_of_interval_result["actor_lead_screens"] == []
+    assert out_of_interval_result["actors_without_valid_scored_observations_excluded"] == [
+        {"actor_id": 2, "valid_step_count": 6, "first_last_valid_step": [0, 5]}
+    ]
+
     lead = candidate(actors={1: actor(), 2: actor(15.0)})
     lead_result = screen_womd_candidate(lead)
     assert lead_result["source_disposition"] == "exposure"
@@ -139,6 +147,7 @@ def main() -> None:
     print(
         {
             "clear": clear_result["source_disposition"],
+            "out_of_scored_interval_actor": out_of_interval_result["source_disposition"],
             "partial_lead": lead_result["source_disposition"],
             "dual_flag_following_precedence": dual_flag_result["source_disposition"],
             "crosswalk": crosswalk_result["source_disposition"],

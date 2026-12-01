@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 from collections import Counter, defaultdict
@@ -15,6 +16,7 @@ from typing import Any
 from geotransfer_gap.corpus.matching_w1c import (
     resolve_following_alternatives,
     screen_braking_response,
+    screen_control_lead,
 )
 from geotransfer_gap.corpus.matching_w1c_womd_gate import screen_womd_candidate
 from geotransfer_gap.corpus.matching_w1c_pairs import (
@@ -278,6 +280,166 @@ def compact_lead_screens(screens: list[dict[str, Any]], actors: dict[int, dict[s
     return result
 
 
+def _interpolate_chunk_state(
+    chunk: list[dict[str, Any]], target_frame: float, metadata: dict[str, str] | None,
+    lanes: dict[int, dict[str, Any]], polygons: dict[int, Any],
+) -> dict[str, Any] | None:
+    """Recover only a source-supported sample inside one contiguous raw chunk."""
+    if not chunk:
+        return None
+    frames = [int(row["frame"]) for row in chunk]
+    if target_frame < frames[0] or target_frame > frames[-1]:
+        return None
+    if len(chunk) == 1:
+        if abs(target_frame - frames[0]) > 1e-8:
+            return None
+        left = right = 0
+        fraction = 0.0
+    else:
+        right = next((index for index, frame in enumerate(frames) if frame >= target_frame), len(frames) - 1)
+        left = max(0, right - 1)
+        if abs(target_frame - frames[right]) <= 1e-8:
+            left = right
+            fraction = 0.0
+        else:
+            span = frames[right] - frames[left]
+            if span <= 0:
+                return None
+            fraction = (target_frame - frames[left]) / span
+
+    row_a, row_b = chunk[left], chunk[right]
+    def lerp(key: str) -> float:
+        a, b = float(row_a[key]), float(row_b[key])
+        return a + fraction * (b - a)
+
+    heading_a, heading_b = math.radians(float(row_a["heading"])), math.radians(float(row_b["heading"]))
+    heading_delta = (heading_b - heading_a + math.pi) % (2 * math.pi) - math.pi
+    heading = heading_a + fraction * heading_delta
+    x, y = lerp("xCenter"), lerp("yCenter")
+    actor_meta = metadata or {}
+    try:
+        length, width = float(actor_meta.get("length", 0)), float(actor_meta.get("width", 0))
+    except (TypeError, ValueError):
+        length, width = 0.0, 0.0
+    dimension_supported = length > 0 and width > 0
+    return {
+        "x": x,
+        "y": y,
+        "heading": heading,
+        "vx": lerp("xVelocity"),
+        "vy": lerp("yVelocity"),
+        "length": length,
+        "width": width,
+        "dimension_supported": dimension_supported,
+        "lane_id": ind_gate.nearest_centerline_lane((x, y), heading, lanes, polygons),
+    }
+
+
+def audit_dropped_source_observations(
+    spec: dict[str, int],
+    recording_rows: dict[str, Any],
+    map_assets: dict[str, Any],
+    analysis: dict[str, Any],
+) -> dict[str, Any]:
+    """Measure source-supported 10 Hz samples skipped by the old chunk helper.
+
+    The audit never interpolates across missing raw frames. It only reconstructs
+    target samples falling inside a contiguous raw chunk that the shared helper
+    dropped because it yielded fewer than two scored target samples.
+    """
+    first, last = int(spec["first"]), int(spec["last"])
+    ego_id = int(spec["ego"])
+    target_frames = {step: first + 2.5 * step for step in range(10, 86)}
+    ego_actor = analysis.get("actors", {}).get(ego_id)
+    ego_states = (ego_actor or {}).get("states_10_85", {})
+    dropped_chunks = 0
+    dropped_singleton_chunks = 0
+    dropped_sample_count = 0
+    metadata_hole_ids: set[int] = set()
+    unsupported_class_ids: set[int] = set()
+    unsupported_dimension_ids: set[int] = set()
+    missed_by_actor: dict[int, dict[int, dict[str, Any]]] = defaultdict(dict)
+    ego_dropped_steps: set[int] = set()
+
+    for raw_actor_id, raw_rows in recording_rows["rows_by_actor"].items():
+        actor_id = int(raw_actor_id)
+        selected = [row for row in raw_rows if first <= int(row["frame"]) <= last]
+        if not selected:
+            continue
+        chunks = ind_gate.contiguous_source_chunks(selected)
+        metadata = recording_rows["metadata"].get(actor_id)
+        actor_class = metadata.get("class") if metadata else None
+
+        for chunk in chunks:
+            scored_steps = [
+                step for step, frame in target_frames.items()
+                if int(chunk[0]["frame"]) <= frame <= int(chunk[-1]["frame"])
+            ]
+            if not scored_steps:
+                continue
+            if metadata is None or any(
+                not metadata.get(field) for field in ("class", "length", "width")
+            ):
+                metadata_hole_ids.add(actor_id)
+            elif actor_class not in ("car", "truck_bus", "pedestrian", "bicycle"):
+                unsupported_class_ids.add(actor_id)
+            if metadata is not None:
+                try:
+                    if float(metadata.get("length", 0)) <= 0 or float(metadata.get("width", 0)) <= 0:
+                        unsupported_dimension_ids.add(actor_id)
+                except (TypeError, ValueError):
+                    unsupported_dimension_ids.add(actor_id)
+            if actor_class in ("car", "truck_bus", "pedestrian", "bicycle") and len(chunk) >= 2 and len(scored_steps) >= 2:
+                continue
+            dropped_chunks += 1
+            if len(chunk) == 1:
+                dropped_singleton_chunks += 1
+            dropped_sample_count += len(scored_steps)
+            if actor_id == ego_id:
+                ego_dropped_steps.update(scored_steps)
+                continue
+            if actor_class in ("pedestrian", "bicycle"):
+                continue
+            for step in scored_steps:
+                state = _interpolate_chunk_state(
+                    chunk, target_frames[step], metadata,
+                    map_assets["lanes"], map_assets["polygons"],
+                )
+                if state is not None:
+                    missed_by_actor[actor_id][step] = state
+
+    relevant_actor_ids: list[int] = []
+    relevant_steps_by_actor: dict[str, list[int]] = {}
+    for actor_id, missed_states in sorted(missed_by_actor.items()):
+        existing = (analysis.get("actors", {}).get(actor_id) or {}).get("states_10_85", {})
+        combined = dict(existing)
+        combined.update(missed_states)
+        screen = screen_control_lead(
+            ego_states,
+            combined,
+            directed_successors=map_assets["following"],
+        )
+        relevant_steps = sorted(
+            set(missed_states)
+            & (set(screen.get("confirmed_steps", ())) | set(screen.get("potential_steps", ())))
+        )
+        if relevant_steps:
+            relevant_actor_ids.append(actor_id)
+            relevant_steps_by_actor[str(actor_id)] = relevant_steps
+
+    return {
+        "dropped_chunks_with_scored_source_samples": dropped_chunks,
+        "dropped_singleton_chunks_with_scored_source_samples": dropped_singleton_chunks,
+        "dropped_scored_sample_count": dropped_sample_count,
+        "metadata_hole_actor_ids_with_scored_source_samples": sorted(metadata_hole_ids),
+        "unsupported_actor_class_ids_with_scored_source_samples": sorted(unsupported_class_ids),
+        "unsupported_dimension_actor_ids_with_scored_source_samples": sorted(unsupported_dimension_ids),
+        "ego_dropped_scored_steps": sorted(ego_dropped_steps),
+        "relevant_unscreened_lead_actor_ids": relevant_actor_ids,
+        "relevant_unscreened_steps_by_actor": relevant_steps_by_actor,
+    }
+
+
 def _minmax(values: list[float]) -> list[float] | None:
     return [min(values), max(values)] if values else None
 
@@ -409,6 +571,9 @@ def source_gate_german(rows: list[dict[str, Any]], source: Path, progress_every:
         for row, spec in zip(source_rows, record_specs):
             try:
                 analysis = ind_gate.analyze_ind_source_window(spec, source, recording_rows, map_assets)
+                dropped_observation_audit = audit_dropped_source_observations(
+                    spec, recording_rows, map_assets, analysis
+                )
                 identity_hash = row["identity_sha256"]
                 base = {
                     "identity": row["identity"],
@@ -421,18 +586,40 @@ def source_gate_german(rows: list[dict[str, Any]], source: Path, progress_every:
                     "ego_valid_sample_count_steps10_85": analysis["ego_valid_sample_count_steps10_85"],
                     "actor_lead_screens": compact_lead_screens(analysis["actor_lead_screens"], analysis["actors"]),
                     "map": compact_german_map(analysis["map"]),
+                    "dropped_source_observation_audit": dropped_observation_audit,
                 }
+                map_status = analysis["map"]["screen"]["disposition"]
                 if row["task_class"] == "uncontested_control_candidate_pending_map_review":
+                    actor_disposition = control_disposition(
+                        analysis["actor_lead_screens"], {"disposition": "eligible_clear"}
+                    )
                     disposition = analysis["control_disposition"]
+                    if actor_disposition == "eligible_clear" and dropped_observation_audit["relevant_unscreened_lead_actor_ids"]:
+                        actor_disposition = "unresolved"
+                    if disposition == "eligible_clear" and dropped_observation_audit["relevant_unscreened_lead_actor_ids"]:
+                        disposition = "unresolved"
                     gate = {"family": "uncontested_control", "result": None}
                 else:
                     gate = _following_gate(row, analysis)
-                    map_status = analysis["map"]["screen"]["disposition"]
+                    actor_disposition = gate["disposition"]
+                    missed_alternatives = sorted(
+                        set(dropped_observation_audit["relevant_unscreened_lead_actor_ids"])
+                        - ({int(gate["lead_id"])} if gate.get("lead_id") is not None else set())
+                    )
+                    if missed_alternatives and actor_disposition == "eligible_braking_response":
+                        gate["disposition"] = "unresolved"
+                        gate["reason"] = "dropped_short_actor_possible_alternative"
+                        gate["alternative_actor_ids"] = sorted(
+                            set(gate.get("alternative_actor_ids", ())) | set(missed_alternatives)
+                        )
+                        actor_disposition = gate["disposition"]
                     if map_status != "eligible_clear":
                         disposition = map_status
                     else:
                         disposition = gate["disposition"]
                 base["source_family"] = "uncontested_control" if row["task_class"] == "uncontested_control_candidate_pending_map_review" else "braking_response"
+                base["actor_disposition"] = actor_disposition
+                base["map_disposition"] = map_status
                 base["source_disposition"] = disposition
                 base["following"] = gate if base["source_family"] == "braking_response" else None
                 output_by_identity[identity_hash] = base
@@ -507,35 +694,219 @@ def pair_german_features(row: dict[str, Any], source_disposition: str) -> dict[s
     }
 
 
+def summarize_german_gate_evidence(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    attempted = [row for row in rows if row.get("source_family") != "task_outside_frozen_scope"]
+    actor_dispositions = Counter(str(row.get("actor_disposition", "not_evaluated")) for row in attempted)
+    map_dispositions = Counter(str(row.get("map_disposition", "coverage_unavailable")) for row in attempted)
+    rule_exposure = Counter()
+    lead_exposure_rows = 0
+    map_exposure_rows = 0
+    both_map_and_lead_exposure = 0
+    crosswalk_rows = 0
+    regulatory_relation_rows = 0
+    stop_or_signal_rows = 0
+    by_family_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in attempted:
+        by_family_rows[str(row["source_family"])].append(row)
+        map_result = row.get("map") or {}
+        screen = map_result.get("screen") or {}
+        actor_exposure = any(
+            item.get("disposition") == "exposure"
+            for item in row.get("actor_lead_screens", ())
+        )
+        map_exposure = row.get("map_disposition") == "exposure"
+        lead_exposure_rows += int(actor_exposure)
+        map_exposure_rows += int(map_exposure)
+        both_map_and_lead_exposure += int(actor_exposure and map_exposure)
+        rule_exposure[str(screen.get("rule_exposure", "not_recorded"))] += 1
+        crosswalk_rows += int(bool(map_result.get("crosswalks")))
+        regulatory_relation_rows += int(bool(map_result.get("regulatory_relations")))
+        stop_or_signal_rows += int(bool(map_result.get("route_linked_control_features")))
+    by_family = {}
+    for family, family_rows in sorted(by_family_rows.items()):
+        family_actor = Counter(str(row.get("actor_disposition", "not_evaluated")) for row in family_rows)
+        family_map = Counter(str(row.get("map_disposition", "coverage_unavailable")) for row in family_rows)
+        family_joint = Counter(str(row["source_disposition"]) for row in family_rows)
+        family_map_exposure = 0
+        family_lead_exposure = 0
+        family_both = 0
+        family_crosswalk = 0
+        family_regulatory = 0
+        for row in family_rows:
+            map_result = row.get("map") or {}
+            actor_exposure = any(item.get("disposition") == "exposure" for item in row.get("actor_lead_screens", ()))
+            map_exposure = row.get("map_disposition") == "exposure"
+            family_map_exposure += int(map_exposure)
+            family_lead_exposure += int(actor_exposure)
+            family_both += int(map_exposure and actor_exposure)
+            family_crosswalk += int(bool(map_result.get("crosswalks")))
+            family_regulatory += int(bool(map_result.get("regulatory_relations")))
+        by_family[family] = {
+            "rows": len(family_rows),
+            "actor_only_dispositions": dict(sorted(family_actor.items())),
+            "map_only_dispositions": dict(sorted(family_map.items())),
+            "joint_dispositions": dict(sorted(family_joint.items())),
+            "map_exposure_rows": family_map_exposure,
+            "actor_lead_exposure_rows": family_lead_exposure,
+            "map_and_actor_lead_exposure_rows": family_both,
+            "crosswalk_evidence_rows": family_crosswalk,
+            "regulatory_relation_evidence_rows": family_regulatory,
+        }
+    return {
+        "attempted_windows": len(attempted),
+        "actor_only_dispositions": dict(sorted(actor_dispositions.items())),
+        "map_only_dispositions": dict(sorted(map_dispositions.items())),
+        "map_rule_exposure_rows_by_kind": dict(sorted(rule_exposure.items())),
+        "map_exposure_rows": map_exposure_rows,
+        "actor_lead_exposure_rows": lead_exposure_rows,
+        "map_and_actor_lead_exposure_rows": both_map_and_lead_exposure,
+        "map_only_exposure_rows": map_exposure_rows - both_map_and_lead_exposure,
+        "actor_lead_only_exposure_rows": lead_exposure_rows - both_map_and_lead_exposure,
+        "crosswalk_evidence_rows": crosswalk_rows,
+        "regulatory_relation_evidence_rows": regulatory_relation_rows,
+        "route_linked_stop_or_signal_rows": stop_or_signal_rows,
+        "by_source_family": by_family,
+        "note": "Map and actor counts overlap; rule applicability remains a separate unresolved field when the source schema cannot adjudicate it.",
+    }
+
+
+def summarize_dropped_source_audits(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    audited = [
+        row for row in rows
+        if isinstance(row.get("dropped_source_observation_audit"), dict)
+    ]
+    audits = [row["dropped_source_observation_audit"] for row in audited]
+    relevant = {}
+    metadata_holes = set()
+    for row in audited:
+        audit = row["dropped_source_observation_audit"]
+        rec = str(row["recording"])
+        for actor_id in audit["relevant_unscreened_lead_actor_ids"]:
+            key = f"{rec}:{int(actor_id)}"
+            relevant.setdefault(key, set()).update(
+                audit["relevant_unscreened_steps_by_actor"].get(str(actor_id), ())
+            )
+        for actor_id in audit["metadata_hole_actor_ids_with_scored_source_samples"]:
+            metadata_holes.add(f"{rec}:{int(actor_id)}")
+    return {
+        "windows_with_dropped_scored_chunks": sum(audit["dropped_chunks_with_scored_source_samples"] > 0 for audit in audits),
+        "dropped_chunks_with_scored_source_samples": sum(audit["dropped_chunks_with_scored_source_samples"] for audit in audits),
+        "dropped_singleton_chunks_with_scored_source_samples": sum(audit["dropped_singleton_chunks_with_scored_source_samples"] for audit in audits),
+        "dropped_scored_sample_count": sum(audit["dropped_scored_sample_count"] for audit in audits),
+        "metadata_hole_actor_occurrences_by_window": sum(len(audit["metadata_hole_actor_ids_with_scored_source_samples"]) for audit in audits),
+        "metadata_hole_recording_actor_ids": sorted(metadata_holes),
+        "unsupported_class_actor_occurrences_by_window": sum(len(audit["unsupported_actor_class_ids_with_scored_source_samples"]) for audit in audits),
+        "unsupported_dimension_actor_occurrences_by_window": sum(len(audit["unsupported_dimension_actor_ids_with_scored_source_samples"]) for audit in audits),
+        "ego_dropped_scored_sample_count": sum(len(audit["ego_dropped_scored_steps"]) for audit in audits),
+        "windows_with_relevant_unscreened_lead_evidence": sum(bool(audit["relevant_unscreened_lead_actor_ids"]) for audit in audits),
+        "relevant_unscreened_recording_actor_steps": {
+            key: sorted(steps) for key, steps in sorted(relevant.items())
+        },
+        "audit_windows": len(audits),
+        "scope_note": "Exact 144 W1a control/braking-response windows only. Only source-supported target samples inside one contiguous raw 25 Hz chunk were considered; no interpolation crossed missing frames.",
+    }
+
+
 def write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def make_report(receipt: dict[str, Any], output_dir: Path) -> str:
     summary = receipt["counts"]
+    womd_stage = summary["womd_stage_status_counts"]
+    womd_stage_dispositions = summary["womd_dispositions_by_stage"]
+    pair = summary["pair_funnel"]
+    german_evidence = summary["german_gate_evidence"]
+    stage_rows = []
+    for stage_name, label in (("stage1", "1"), ("stage2", "2")):
+        raw_count = summary["womd_stage_counts"][stage_name]
+        candidate_count = womd_stage[stage_name].get("source_task_candidate", 0)
+        disps = {
+            key.split("|", 1)[1]: value
+            for key, value in womd_stage_dispositions.items()
+            if key.startswith(f"{label}|")
+        }
+        stage_rows.append(
+            f"| WOMD stage {label} | {raw_count} | {candidate_count} | {candidate_count} | "
+            f"{disps.get('eligible_clear', 0)} | {disps.get('eligible_braking_response', 0)} | "
+            f"{disps.get('exposure', 0)} | {disps.get('unresolved', 0)} | {disps.get('coverage_unavailable', 0)} |"
+        )
+    de_rows = []
+    for family, label in (
+        ("uncontested_control", "W1a control candidates"),
+        ("braking_response", "W1a braking-response following"),
+    ):
+        row = german_evidence["by_source_family"][family]
+        de_rows.append(
+            f"| {label} | {row['rows']} | {json.dumps(row['actor_only_dispositions'], sort_keys=True)} | "
+            f"{json.dumps(row['map_only_dispositions'], sort_keys=True)} | "
+            f"{json.dumps(row['joint_dispositions'], sort_keys=True)} |"
+        )
+    pair_rows = []
+    for task_class, label in (
+        ("uncontested_control", "Control"),
+        ("longitudinal_following", "Braking-response following"),
+    ):
+        denom = pair["pair_denominators_by_class"][task_class]
+        pair_rows.append(
+            f"| {label} | {denom['us_eligible']} | {denom['german_eligible']} | "
+            f"{denom['same_class_feature_pairs']} | "
+            f"{pair['feature_pairs_passing_pinned_source_overlap_by_class'][task_class]} | "
+            f"{pair['feature_pairs_passing_pinned_calipers_and_bins_by_class'][task_class]} | "
+            f"{pair['selected_review_pair_counts_by_class'].get(task_class, 0)} |"
+        )
     lines = [
         "# W1c German–US source gate",
         "",
         f"Protocol SHA-256: `{receipt['inputs']['w1c_protocol_sha256']}`",
         f"Map/task methods SHA-256: `{receipt['inputs']['screen_methods_sha256']}`",
+        f"Runner SHA-256: `{receipt['inputs']['matching_screen_script_sha256']}`",
         f"Output directory: `{output_dir}`",
         "",
         "This is a bounded, outcome-blind source screen. It reads no planner/model output and performs no worker, simulator, or native replay.",
         "",
-        "## Frozen source funnel",
+        "## Stage-by-stage source funnel",
         "",
-        f"WOMD raw identities reverified: **{summary['womd_raw_records']}** (stage 1: {summary['womd_stage_counts']['stage1']}; stage 2: {summary['womd_stage_counts']['stage2']}). W1a rich phenotype prefilter: **{summary['womd_rich_candidate_count']}** of 512, with W1a status counts retained in the receipt. This screen is conditional on those ten old candidates and does not make a population-wide absence claim.",
-        f"W1c German frame: **{summary['german_windows']}** exact frozen windows. Deep actor/map gate: **{summary['german_gate_attempted']}** W1a control candidates and braking-response rows. W1a task-outside rows retained separately: **{summary['german_task_outside']}**.",
+        f"WOMD reverified **{summary['womd_raw_records']}** planned identities: stage 1 **{summary['womd_stage_counts']['stage1']}**, stage 2 **{summary['womd_stage_counts']['stage2']}**. The prefilter retains **{summary['womd_rich_candidate_count']}** of those records as rich W1a candidates. There are ten selected candidates; 32 raw identities lack CSV-linked JSON/binary triplets and 470 have no source task candidate. The W1a phenotype filter is a possible false-negative boundary, so this is not a population-wide absence claim.",
+        "",
+        "| Source stage | Raw identities | W1a source-task candidates | W1c rich candidates | Eligible clear | Eligible following | Exposure | Unresolved | Coverage unavailable |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        *stage_rows,
+        "",
+        f"The four following-only, six control-only, and one dual-flag candidate retain their original masks; the dual-flag record is counted once under following precedence. Out-of-scored-interval vehicle actor exclusions are retained by scenario in the receipt. The WOMD proto has no recording/log identity field; do not infer independence from scenario IDs.",
+        "",
+        f"Germany rechecked the exact **{summary['german_windows']}** census rows: **{summary['german_gate_attempted']}** deep-gate rows (111 W1a control candidates and 33 braking-response following rows) plus **{summary['german_task_outside']}** frozen task-outside rows. Current hashes for all pinned source tracks, metadata, recording metadata, Lanelet2 maps, and OpenDRIVE maps were verified against W1a.",
+        "",
+        "| German W1a source family | Rows | Actor-only dispositions | Map-only dispositions | Joint source dispositions |",
+        "|---|---:|---|---|---|",
+        *de_rows,
         "",
         "## Disjoint source dispositions",
         "",
         f"WOMD: `{json.dumps(summary['womd_dispositions'], sort_keys=True)}`.",
         f"Germany: `{json.dumps(summary['german_dispositions'], sort_keys=True)}`.",
         "",
-        "The report treats the old W1a phenotype filter as a possible false-negative boundary. German site/recording and WOMD candidate identities remain explicit; the WOMD Scenario proto does not provide a recording/log ID.",
+        "## Overlapping map and actor evidence",
         "",
-        f"Pair funnel: `{json.dumps(summary['pair_funnel'], sort_keys=True)}`.",
-        "Pair candidates use only eligible source dispositions and the pinned W1a feature fields, class bins, calipers, and selector. Selected rows remain review pairs; no native/pilot work is authorized by this receipt.",
+        f"German evidence: `{json.dumps(german_evidence, sort_keys=True)}`.",
+        "Map rules, crosswalks, and lead evidence overlap. Rule exposure is recorded separately from applicability; unresolved applicability is not a legal adjudication. This breakdown explains whether a row was withheld by map context, actor evidence, or both.",
+        "",
+        f"Dropped short-source audit: `{json.dumps(summary['german_dropped_source_observation_audit'], sort_keys=True)}`.",
+        "The audit checks scored target samples that the legacy interpolation helper would discard from raw contiguous chunks with fewer than two target samples, plus metadata and unsupported-class holes. It compares only source-supported samples inside each chunk and does not interpolate over missing frames. Any relevant missing lead evidence is retained as unresolved; the receipt reports whether such a case occurred in this exact 144-window scope.",
+        "",
+        "## Frozen pair funnel",
+        "",
+        "| Pair class | Eligible WOMD | Eligible Germany | Same-class feature pairs | Pass pinned source overlap | Pass pinned calipers and bins | Selected review pairs |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+        *pair_rows,
+        "",
+        f"Overlapping pair rejection reasons: `{json.dumps(pair['overlapping_reject_reason_counts_by_class'], sort_keys=True)}`. Pair row exclusions: `{json.dumps(pair['excluded_row_reasons'], sort_keys=True)}`.",
+        f"Selected pair count: **{pair['selected_pair_count']}**. The W1a selector outputs review pairs only; it does not authorize workers or native replay.",
+        "",
+        "## Regression and reproduction",
+        "",
+        f"The accepted W1b regression receipt remains bound at `{receipt['inputs']['w1b_regression_receipt_sha256']}`. Population-gate receipt SHA-256: `{sha(output_dir / 'receipt.json') if (output_dir / 'receipt.json').exists() else 'written after this report'}`.",
+        f"Reproduction command: `{json.dumps(receipt['inputs']['reproduction_command'])}`.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -664,6 +1035,18 @@ def main() -> None:
         "womd_dispositions": dict(sorted(womd_dispositions.items())),
         "womd_dispositions_by_family": {f"{a}|{b}": count for (a, b), count in sorted(womd_by_family.items())},
         "womd_dispositions_by_stage": {f"{a}|{b}": count for (a, b), count in sorted(womd_by_stage.items())},
+        "womd_out_of_scored_interval_actor_counts_by_scenario": {
+            str(row["identity"]["scenario_id"]): len(
+                row["source_gate"].get("actors_without_valid_scored_observations_excluded", ())
+            )
+            for row in womd_rows
+        },
+        "womd_out_of_scored_interval_actor_summaries_by_scenario": {
+            str(row["identity"]["scenario_id"]): row["source_gate"].get(
+                "actors_without_valid_scored_observations_excluded", []
+            )
+            for row in womd_rows
+        },
         "womd_source_eligible_count": eligible_womd,
         "german_windows": len(german_rows),
         "german_gate_attempted": EXPECTED_CONTROL_COUNT + EXPECTED_BRAKING_RESPONSE_COUNT,
@@ -675,6 +1058,8 @@ def main() -> None:
         "german_dispositions_by_cohort": {f"{a}|{b}": count for (a, b), count in sorted(german_by_cohort.items())},
         "german_dispositions_by_location": {f"{a}|{b}": count for (a, b), count in sorted(german_by_location.items())},
         "german_source_eligible_count": eligible_german,
+        "german_gate_evidence": summarize_german_gate_evidence(german_rows),
+        "german_dropped_source_observation_audit": summarize_dropped_source_audits(german_rows),
         "source_eligible_pair_pool_sizes_by_class": {
             "uncontested_control": {
                 "womd": sum(row["source_disposition"] == "eligible_clear" and row["classified_family"] == "uncontested_control" for row in womd_rows),
@@ -726,13 +1111,18 @@ def main() -> None:
             "inD_current_source_hashes_verified": True,
             "adapter_selected_shard_checksums": "historical W1a pins; all 512 payload hashes were recomputed by the adapter, full shard hashes were not recomputed",
             "pair_helper_provenance": pair_tools.provenance,
-            "reproduction_command": [
-                "env", "GEOTRANSFER_SOURCE=<pinned-inD-source-root>",
-                "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1", "NUMEXPR_NUM_THREADS=1",
-                "PYTHONPATH=<matching-worktree>/src:<evaluation_geometry>",
-                "<repo>/.venv/bin/python", str(Path(__file__).resolve()),
-                "--output-dir", str(output_dir),
-            ],
+            "reproduction_command": {
+                "cwd": str(worktree),
+                "argv": [
+                    "env",
+                    f"GEOTRANSFER_SOURCE={source}",
+                    f"PYTHONPATH={worktree / 'src'}:{workspace / 'runs/german_200_research_verification/evaluation_geometry'}",
+                    "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1", "NUMEXPR_NUM_THREADS=1",
+                    str(workspace / ".venv/bin/python"),
+                    "tools/experimental/geographic_failure_multidataset/run_w1c_matching_screen.py",
+                    "--output-dir", str(output_dir), "--progress-every", str(args.progress_every),
+                ],
+            },
         },
         "counts": counts,
         "artifact_sha256": {},

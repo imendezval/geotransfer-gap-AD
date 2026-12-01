@@ -470,8 +470,19 @@ def screen_womd_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     ego_id = int(candidate["ego_id"])
     ego = actors.get(ego_id, {})
     lead_screens = []
+    excluded_outside_scored_interval = []
     for actor_id, actor in actors.items():
         if actor_id == ego_id or not _classify_actor_kind(candidate["actors"][actor_id].get("type")):
+            continue
+        if not (set(actor) & set(STEPS)):
+            valid_steps = sorted(int(step) for step in candidate["actors"][actor_id].get("valid_steps", actor))
+            excluded_outside_scored_interval.append(
+                {
+                    "actor_id": actor_id,
+                    "valid_step_count": len(valid_steps),
+                    "first_last_valid_step": [valid_steps[0], valid_steps[-1]] if valid_steps else None,
+                }
+            )
             continue
         screen = screen_control_lead(ego, actor, directed_successors=successors)
         if screen["disposition"] == "no_observed_lead_exposure":
@@ -526,6 +537,9 @@ def screen_womd_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
         "source_disposition": disposition,
         "ego_valid_sample_count_steps10_85": len(set(ego) & set(STEPS)),
         "actor_lead_screens": lead_screens,
+        "actors_without_valid_scored_observations_excluded": sorted(
+            excluded_outside_scored_interval, key=lambda row: row["actor_id"]
+        ),
         "map": map_result,
         "following": following,
         "directed_link_failures": link_failures,
