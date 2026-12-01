@@ -34,15 +34,19 @@ env PYTHONPATH=/home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs
   GEOTRANSFER_PROJECT=/home/inigo/data/git/repo/student-project/geotransfer-gap-AD \
   GEOTRANSFER_SOURCE=/home/inigo/data/git/repo/student-project/data/levelxdata/inD-dataset-v1.1 \
   /home/inigo/data/git/repo/student-project/geotransfer-gap-AD/.venv/bin/python \
-  tools/experimental/geographic_failure_multidataset/run_w1c_w1b_regressions.py
+  tools/experimental/geographic_failure_multidataset/run_w1c_w1b_regressions.py \
+  --output-dir /home/inigo/data/git/repo/student-project/geotransfer-gap-AD/runs/geographic_failure_multidataset/integration_v1/matching/w1b_regressions_reproduction
 ```
 
 The diagnostic runner SHA-256 is
-`d4e2d954b145530d57e450c947ba1bfb5972930bc048641166d86f8fb1b70958`.
+`811bfd8008daf5f124072b12cbc0c2c6356b98cde57655c0ddf76e09b70a4117`.
 The compact W1c receipt SHA-256 is
 `04d927a4efbcdccafc52edae4fb7498061b0a676f3bf50d8f8c436f6fe3241f9`; the
 reproduced W1b helper receipt SHA-256 is
 `3b07da95c221c41694dbd92d9add16bd9afbc0defd63cee3572cf72bb2e130b6`.
 Both files are at
 `runs/geographic_failure_multidataset/integration_v1/matching/w1b_regressions/`
-and are ignored experiment evidence, not tracked source data.
+and are ignored experiment evidence, not tracked source data. The runner's
+`--output-dir` option was independently replayed to
+`matching/w1b_regressions_replay_01/`; both compact receipts reproduced the
+same SHA-256 values above.

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -464,12 +465,18 @@ def analyze_case(spec: dict[str, int], source: Path, old_pair: dict[str, Any]) -
     }
 
 
-def main() -> None:
+def main(output_dir: Path | None = None) -> None:
     workspace = workspace_root()
     protocol = worktree_root() / "docs/protocols/german_us_source_matching_w1c.json"
     if sha(protocol) != PROTOCOL_SHA256:
         raise SystemExit("Committed W1c protocol SHA-256 mismatch")
-    output = workspace / "runs/geographic_failure_multidataset/integration_v1/matching/w1b_regressions"
+    output_root = workspace / "runs/geographic_failure_multidataset/integration_v1/matching"
+    output = output_dir or (output_root / "w1b_regressions")
+    if not output.is_absolute():
+        output = worktree_root() / output
+    output = output.resolve()
+    if output_root.resolve() not in output.parents:
+        raise SystemExit(f"Output must stay under the W1c matching namespace: {output_root}")
     output.mkdir(parents=True, exist_ok=True)
     for filename in ("w1b_source_gate.json", "w1c_w1b_regressions.json"):
         if (output / filename).exists():
@@ -526,4 +533,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help=(
+            "new output directory under runs/geographic_failure_multidataset/"
+            "integration_v1/matching (defaults to matching/w1b_regressions)"
+        ),
+    )
+    main(parser.parse_args().output_dir)
