@@ -261,6 +261,26 @@ def _possible_crossing_conflicts(
     return conflicts
 
 
+def _compress_signal_states(states: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[int, int, str], list[int]] = defaultdict(list)
+    for row in states:
+        grouped[(int(row["lane_id"]), int(row["state"]), str(row.get("state_name") or ""))].append(int(row["step"]))
+    runs = []
+    for (lane_id, state, state_name), steps in sorted(grouped.items()):
+        ordered = sorted(set(steps))
+        if not ordered:
+            continue
+        first = previous = ordered[0]
+        for step in ordered[1:]:
+            if step == previous + 1:
+                previous = step
+                continue
+            runs.append({"lane_id": lane_id, "state": state, "state_name": state_name, "first_step": first, "last_step": previous})
+            first = previous = step
+        runs.append({"lane_id": lane_id, "state": state, "state_name": state_name, "first_step": first, "last_step": previous})
+    return runs
+
+
 def screen_womd_map(
     candidate: Mapping[str, Any],
     lane_features: Mapping[int, Mapping[str, Any]],
@@ -369,6 +389,7 @@ def screen_womd_map(
                 )
 
     conflicts = _possible_crossing_conflicts(route_lane_ids, lane_features, successors, lane_index)
+    route_dynamic_state_runs = _compress_signal_states(route_dynamic_states)
     coverage_complete = not coverage_failures
     evidence = {
         "coverage_complete": coverage_complete,
@@ -379,7 +400,7 @@ def screen_womd_map(
             {step for row in crosswalk_hits for step in row["ego_box_intersection_steps"]}
         ),
         "route_linked_stop_signs": sorted(route_stop_signs),
-        "route_linked_signal_states": route_dynamic_states,
+        "route_linked_signal_states": route_dynamic_state_runs,
         "regulatory_role_conflict": False,
         "potential_conflict_without_resolved_control": bool(conflicts),
         "potential_conflicts": conflicts,
@@ -389,7 +410,7 @@ def screen_womd_map(
         "screen": screen_control_map(evidence),
         "crosswalks": crosswalk_hits,
         "route_stop_sign_ids": sorted(route_stop_signs),
-        "route_dynamic_lane_states": route_dynamic_states,
+        "route_dynamic_lane_states": route_dynamic_state_runs,
         "potential_conflicts": conflicts,
         "successor_edges": {
             str(lane_id): list(targets)
