@@ -1,0 +1,54 @@
+--- baseline-late-spawn-drive.h
++++ w2-instrumented-drive.h
+@@ -1443,6 +1443,39 @@
+             for (int k = 0; k < 4; k++) { // Check each edge of the bounding box
+                 int next = (k + 1) % 4;
+                 if (check_line_intersection(corners[k], corners[next], start, end)) {
++                    if (agent_idx == env->sdc_track_index) {
++                        float w2_dx1 = corners[next][0] - corners[k][0];
++                        float w2_dy1 = corners[next][1] - corners[k][1];
++                        float w2_dx2 = end[0] - start[0];
++                        float w2_dy2 = end[1] - start[1];
++                        float w2_cross = w2_dx1 * w2_dy2 - w2_dy1 * w2_dx2;
++                        float w2_dx3 = corners[k][0] - start[0];
++                        float w2_dy3 = corners[k][1] - start[1];
++                        float w2_s = (w2_dx1 * w2_dy3 - w2_dy1 * w2_dx3) / w2_cross;
++                        float w2_t = (w2_dx2 * w2_dy3 - w2_dy2 * w2_dx3) / w2_cross;
++                        float w2_ix = corners[k][0] + w2_t * w2_dx1;
++                        float w2_iy = corners[k][1] + w2_t * w2_dy1;
++                        float w2_rix = start[0] + w2_s * w2_dx2;
++                        float w2_riy = start[1] + w2_s * w2_dy2;
++                        fprintf(stderr,
++                            "W2_EDGE_HIT|tick=%d|ego_id=%d|agent_idx=%d|sdc_idx=%d|candidate_i=%d|candidate_count=%d|entity_idx=%d|entity_type=%d|entity_id=%d|scenario_id=%d|road_ordinal=%d|geometry_idx=%d|geometry_count=%d|bbox_edge=%d|bbox_next=%d|cross=%.9g|s=%.9g|t=%.9g|hit_local=%.9g,%.9g|hit_road_local=%.9g,%.9g|hit_world=%.9g,%.9g|hit_road_world=%.9g,%.9g|center_local=%.9g,%.9g|center_world=%.9g,%.9g|heading=%.9g|length=%.9g|width=%.9g|world_mean=%.9g,%.9g|corner0_local=%.9g,%.9g|corner1_local=%.9g,%.9g|corner2_local=%.9g,%.9g|corner3_local=%.9g,%.9g|segment_local=%.9g,%.9g;%.9g,%.9g|segment_world=%.9g,%.9g;%.9g,%.9g\n",
++                            env->timestep, agent->id, agent_idx, env->sdc_track_index,
++                            i, list_size, entity_list[i].entity_idx, entity->type,
++                            entity->id, entity->scenario_id, entity_list[i].entity_idx - env->num_objects,
++                            geometry_idx, entity->array_size, k, next, w2_cross, w2_s, w2_t,
++                            w2_ix, w2_iy, w2_rix, w2_riy,
++                            w2_ix + env->world_mean_x, w2_iy + env->world_mean_y,
++                            w2_rix + env->world_mean_x, w2_riy + env->world_mean_y,
++                            agent->x, agent->y, agent->x + env->world_mean_x,
++                            agent->y + env->world_mean_y, agent->heading, agent->length, agent->width,
++                            env->world_mean_x, env->world_mean_y,
++                            corners[0][0], corners[0][1], corners[1][0], corners[1][1],
++                            corners[2][0], corners[2][1], corners[3][0], corners[3][1],
++                            start[0], start[1], end[0], end[1],
++                            start[0] + env->world_mean_x, start[1] + env->world_mean_y,
++                            end[0] + env->world_mean_x, end[1] + env->world_mean_y);
++                        fflush(stderr);
++                    }
+                     collided = OFFROAD;
+                     break;
+                 }
+@@ -1563,6 +1596,11 @@
+         } else if (env->offroad_behavior == REMOVE_AGENT && !agent->removed) {
+             // printf("Agent %d went offroad and is being removed\n", agent_idx);
+             agent->removed = 1;
++            if (agent_idx == env->sdc_track_index) {
++                fprintf(stderr, "W2_OFFROAD_REMOVE|tick=%d|ego_id=%d|collision_state=%d|removed=%d|behavior=%d\n",
++                        env->timestep, agent->id, agent->collision_state, agent->removed, env->offroad_behavior);
++                fflush(stderr);
++            }
+             // env->terminals[env_idx] = 1;
+             // agent->x = agent->y = -10000.0f;
+         } else if (env->offroad_behavior > REMOVE_AGENT) {
