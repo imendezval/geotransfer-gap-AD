@@ -19,6 +19,20 @@ from geotransfer_gap.corpus.matching_w1c_pairs import (
 )
 
 
+def _project_root_with_frozen_w1a_inputs() -> Path | None:
+    """Find local frozen inputs from either an integrated checkout or worktree."""
+    for candidate in (WORKTREE, *WORKTREE.parents[:10]):
+        w1a = candidate / "runs/geographic_failure_multidataset/us_common_support"
+        paths = (
+            w1a / "derive_common_support.py",
+            w1a / "predeclared_protocol.json",
+            candidate / "configs/evaluation/geographic_comparison.toml",
+        )
+        if all(path.is_file() for path in paths):
+            return candidate
+    return None
+
+
 def _us(
     scenario_id: str,
     task_class: str,
@@ -233,12 +247,16 @@ def test_selector_deduplicates_us_scenarios_and_german_recordings():
 
 
 def test_actual_pinned_w1a_diagnostic_and_nested_selector_load_when_available():
-    project = WORKTREE.parents[4]
+    project = _project_root_with_frozen_w1a_inputs()
+    if project is None:
+        pytest.skip("frozen local W1a helper/config inputs are unavailable")
     w1a = project / "runs/geographic_failure_multidataset/us_common_support"
     helper = w1a / "derive_common_support.py"
     protocol = w1a / "predeclared_protocol.json"
     config = project / "configs/evaluation/geographic_comparison.toml"
     w1c_protocol = WORKTREE / "docs/protocols/german_us_source_matching_w1c.json"
+    if not w1c_protocol.is_file():
+        w1c_protocol = project / "docs/protocols/german_us_source_matching_w1c.json"
     if not all(path.is_file() for path in (helper, protocol, config, w1c_protocol)):
         pytest.skip("frozen local W1a helper/config inputs are unavailable")
     tools = load_frozen_w1a_pair_tools(w1c_protocol, helper, protocol, config)
@@ -275,3 +293,16 @@ def test_helper_loader_rejects_unpinned_protocol_before_import(tmp_path):
     bad_config.write_text("[matching]\n", encoding="utf-8")
     with pytest.raises(W1cPairError, match="W1c protocol hash mismatch"):
         load_frozen_w1a_pair_tools(bad_protocol, bad_helper, bad_protocol, bad_config)
+
+
+def test_project_root_lookup_works_from_integration_root_and_nested_worktree(monkeypatch):
+    project = _project_root_with_frozen_w1a_inputs()
+    if project is None:
+        pytest.skip("frozen local W1a helper/config inputs are unavailable")
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "WORKTREE", project)
+    assert _project_root_with_frozen_w1a_inputs() == project
+    nested = project / "runs/geographic_failure_multidataset/integration_v1/worktrees/w1c-pairs"
+    if nested.is_dir():
+        monkeypatch.setattr(module, "WORKTREE", nested)
+        assert _project_root_with_frozen_w1a_inputs() == project
