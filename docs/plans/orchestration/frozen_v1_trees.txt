@@ -1,0 +1,9 @@
+# Whole-directory digests: sha256 of `find DIR -type f -not -path '*/__pycache__/*' -print0 | sort -z | xargs -0 sha256sum`, run from the repo root.
+50717d847369d3db5113160acbb357cd4498b73c52f56ef76593d9d6b7f75fee  artifacts/german_200_v1
+ed53157f977338ddd60502be072d637bc1429bd6f1eef526ceec61af166f1ec4  artifacts/german_200_v1_runs
+3a3f0677411efba844ab2c62f69ac28a8fb046d2d1fc29d0fa59a41bb0640c66  artifacts/german_200_v1_workstream_b
+c10b64f47defcc16f66472eba8ea5bb73da88518cce10e41c077cf069efd2f7d  artifacts/german_200_v1_workstream_d
+911cb77bc4bb35d4d950f238493b49c419addfac7f9a28cd85ad092380126d37  runs/german_200_overnight/planner_diagnostics
+f214f31f4a483c5796d48745ae55c1ed9ab32032172d1893c8d0bfc3bd6c0d99  runs/german_200_overnight/v1_final
+7940f1fe5ed36cf5fd3abcd94a45c8e7e4815e117f4fdda9d830e8bd77f87b4e  artifacts/oriented_v3
+578890f9ddf8795c7cc8fa47eb3ec4888324681371b6cf7aa317d4ae001f9734  artifacts/validated
