@@ -623,7 +623,7 @@ def earliest_following_phase(ego_rows, track_rows, map_obj, track_map_cache=None
 
 
 def leader_event_phase(ego_rows, track_rows, map_obj, following, family,
-                       track_map_cache=None):
+                       track_map_cache=None, brake_rows=MIN_BRAKE_ROWS):
     if not following:
         return None
     leader_id = following["following"]["leader_track_id"]
@@ -633,7 +633,7 @@ def leader_event_phase(ego_rows, track_rows, map_obj, following, family,
     events = []
     for frame in frames:
         if family == "leader_braking":
-            interval = [leader_by_frame.get(value) for value in range(frame, frame + MIN_BRAKE_ROWS)]
+            interval = [leader_by_frame.get(value) for value in range(frame, frame + brake_rows)]
             if any(row is None for row in interval):
                 continue
             acc = [parse_float(row.get("lonAcceleration")) for row in interval]
@@ -662,15 +662,15 @@ def leader_event_phase(ego_rows, track_rows, map_obj, following, family,
         relation = following_metrics(rows, track_rows, map_obj, track_map_cache)
         if not relation or not relation["accepted"] or relation["leader_track_id"] != leader_id:
             continue
-        event_rows = MIN_BRAKE_ROWS if family == "leader_braking" else MIN_STOP_ROWS
+        event_rows = brake_rows if family == "leader_braking" else MIN_STOP_ROWS
         if not leader_event_relation_supported(ego_by_frame, leader_by_frame, leader_id,
                                                event, event_rows, map_obj):
             continue
         return {"family": family, "first_frame": first, "event_frame": event,
                 "rows": rows, "following": relation, "leader_phase_rows": leader_phase,
-                "evidence_fraction": (13 / PHASE_ROWS if family == "leader_braking" else 25 / PHASE_ROWS),
+                "evidence_fraction": (brake_rows / PHASE_ROWS if family == "leader_braking" else 25 / PHASE_ROWS),
                 "event_strength": (max(0.0, parse_float(leader_by_frame[event].get("lonVelocity"), 0.0)
-                                       - parse_float(leader_by_frame[event + (MIN_BRAKE_ROWS - 1)].get("lonVelocity"), 0.0))
+                                       - parse_float(leader_by_frame[event + (brake_rows - 1)].get("lonVelocity"), 0.0))
                                    if family == "leader_braking" else 0.5)}
     return None
 
@@ -856,14 +856,15 @@ def flag_is_set(value):
 
 
 def family_phase_options(ego_id, ego_rows, tracks, meta, map_obj,
-                         frame_rows=None, track_order=None, track_map_cache=None):
+                         frame_rows=None, track_order=None, track_map_cache=None,
+                         brake_rows=MIN_BRAKE_ROWS):
     options = []
     following = earliest_following_phase(ego_rows, tracks, map_obj, track_map_cache)
     if following:
         options.append(following)
         for family in ("leader_braking", "leader_stop"):
             event_phase = leader_event_phase(ego_rows, tracks, map_obj, following, family,
-                                             track_map_cache)
+                                             track_map_cache, brake_rows)
             if event_phase:
                 options.append(event_phase)
     for event in transition_events(ego_rows, map_obj):
@@ -1215,7 +1216,17 @@ def select_phase(options: list[dict]) -> dict | None:
 
 def process_recording(source: LevelXSource, recording_row: dict, selected_order: int,
                       output_root: Path, output_rel: Path, context_helper, budget_state: dict,
-                      resource_budget: dict, preflight_row: dict) -> dict:
+                      resource_budget: dict, preflight_row: dict | None, *,
+                      brake_rows: int = MIN_BRAKE_ROWS, hooks: dict | None = None) -> dict:
+    """Scan one recording.
+
+    ``brake_rows`` and ``hooks`` default to the v4 behaviour. v5 passes a
+    rate-aware ``brake_rows`` and, via ``hooks``, ``map_data(map_obj, map_report,
+    recording_meta)`` (called right after the map is built) and
+    ``ego(ego_id, tracks, meta, map_obj)`` (called once per supported ego).
+    ``preflight_row=None`` skips only the comparison against a prior row-count audit.
+    """
+    hooks = hooks or {}
     recording = int(recording_row["recording"])
     _PHASE_ROWS_CACHE.clear()
     tracks_path = Path(recording_row["tracks_csv_path"])
@@ -1239,9 +1250,9 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
     inventory_meta, inventory_meta_sha = read_one_csv_row(recording_meta_path)
     meta_track_ids = set(tracks_meta)
     malformed_meta = bool(tracks_meta_binding["duplicate_track_ids"] or tracks_meta_binding["invalid_track_ids"])
-    if file_state(tracks_path) != preflight_row["source_state"]:
+    if preflight_row is not None and file_state(tracks_path) != preflight_row["source_state"]:
         raise RuntimeError(f"source changed after v2 row-count audit: {tracks_path}")
-    if tracks_path.stat().st_size != int(preflight_row["size_bytes"]):
+    if preflight_row is not None and tracks_path.stat().st_size != int(preflight_row["size_bytes"]):
         raise RuntimeError(f"tracks CSV size changed after v2 row-count audit: {tracks_path}")
     available_before_load = available_ram_bytes()
     required_ram = int(resource_budget["minimum_available_ram_bytes_before_candidate_parsing"])
@@ -1253,7 +1264,7 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
     track_source = scan_tracks_csv(
         tracks_path, recording,
         size_cap=int(resource_budget["max_track_csv_bytes_per_recording"]))
-    if track_source["data_rows"] != int(preflight_row["logical_csv_records"]):
+    if preflight_row is not None and track_source["data_rows"] != int(preflight_row["logical_csv_records"]):
         raise RuntimeError(f"tracks CSV row count changed after v2 audit: {tracks_path}")
     size_total = budget_state["track_csv_bytes"] + track_source["size_bytes"]
     row_total = budget_state["track_csv_rows"] + track_source["data_rows"]
@@ -1369,6 +1380,8 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
     if parse_int(loaded_recording_meta.get("recordingId")) != recording:
         raise RuntimeError(f"LevelXSource recording metadata identity mismatch {recording}")
     map_obj, map_report = make_map_data(source, recording, loaded_recording_meta)
+    if hooks.get("map_data"):
+        hooks["map_data"](map_obj, map_report, loaded_recording_meta)
     map_report["recording_meta_csv_sha256"] = inventory_meta_sha
     map_report["map_source_tag_counts"] = dict(sorted(Counter(
         f"{key}={value}" for tags in map_obj["relation_tags"].values() for key, value in tags.items()).items()))
@@ -1425,7 +1438,9 @@ def process_recording(source: LevelXSource, recording_row: dict, selected_order:
             no_phase_counts["ego_metadata_or_class_unsupported"] += 1
             continue
         options = family_phase_options(int(ego_id), tracks[ego_id], tracks, meta, map_obj,
-                                       frame_rows, track_order, _PHASE_ROWS_CACHE)
+                                       frame_rows, track_order, _PHASE_ROWS_CACHE, brake_rows)
+        if hooks.get("ego"):
+            hooks["ego"](int(ego_id), tracks, meta, map_obj)
         phase_counts.update(option["family"] for option in options)
         chosen = select_phase(options)
         if chosen is None:
