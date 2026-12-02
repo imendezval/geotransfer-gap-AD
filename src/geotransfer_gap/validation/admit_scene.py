@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from geotransfer_gap.validation import scene_contract
 from geotransfer_gap.validation.audit_interaction_fidelity import source_evidence_digest
+from geotransfer_gap.validation import admission_tiers_v2
 
 
 def main():
@@ -36,10 +37,18 @@ def main():
         action="store_true",
         help="Exit successfully only for research admission",
     )
+    ap.add_argument("--traffic-protocol", choices=("idm", "hybrid_startup"))
     ap.add_argument(
-        "--traffic-protocol", choices=("idm", "hybrid_startup"), default="idm"
+        "--protocol",
+        choices=("v1", "v2"),
+        default="v1",
+        help="v2 also writes testing/admission_v2.json (log_replay and reactive_smart tiers)",
     )
     args = ap.parse_args()
+    if args.protocol == "v2" and args.traffic_protocol == "idm":
+        ap.error("--protocol v2 implies --traffic-protocol hybrid_startup, not idm")
+    if args.traffic_protocol is None:
+        args.traffic_protocol = "hybrid_startup" if args.protocol == "v2" else "idm"
     root = args.root.resolve()
     testing = root / "testing"
     commands = [
@@ -57,6 +66,12 @@ def main():
         ["probe_counterfactual.py", "--lateral-offset-m", "1"],
         ["scene_contract.py", "--traffic-mode", "expert"],
     ]
+    if args.protocol == "v2":
+        commands[commands.index(["audit_physical_source.py"])] = [
+            "audit_physical_source.py",
+            "--protocol",
+            "v2",
+        ]
     if args.traffic_protocol == "hybrid_startup":
         commands[-1:-1] = [
             ["trace_eval_lifecycle.py", "--traffic-mode", "hybrid_startup"],
@@ -77,6 +92,7 @@ def main():
     if late_ids:
         commands.insert(-1, ["probe_repeat_reset.py", "--eval-config", "--cycles", "3"])
     refresh_errors = {}
+    refresh_errors_by_command = {}
     if not args.no_refresh:
         for command in commands:
             proc = subprocess.run(
@@ -92,6 +108,9 @@ def main():
             )
             if proc.returncode:
                 refresh_errors[command[0]] = (proc.stderr or proc.stdout)[-1200:]
+                refresh_errors_by_command[" ".join(command)] = (
+                    proc.stderr or proc.stdout
+                )[-1200:]
     checks = {}
     details = {}
 
@@ -1091,7 +1110,55 @@ def main():
             indent=2,
         )
     )
-    if not (research_admitted if args.research else technical_admitted):
+    log_replay_admitted = None
+    if args.protocol == "v2":
+        protocol, protocol_sha256 = admission_tiers_v2.load_protocol()
+        ped_a_path = testing / "physical_source_audit_v2.json"
+        pair_classes, ped_a_note = None, "physical_source_audit_v2.json missing; no Ped A classes"
+        if ped_a_path.is_file():
+            try:
+                pair_classes = {
+                    pair_id: rec["class"]
+                    for pair_id, rec in json.loads(ped_a_path.read_text())["pairs"].items()
+                }
+                ped_a_note = "physical_source_audit_v2.json"
+            except (ValueError, KeyError, AttributeError) as error:
+                ped_a_note = f"physical_source_audit_v2.json unusable: {error!r}; no Ped A classes"
+        tiers, tier_records = admission_tiers_v2.judge_tiers(
+            protocol,
+            checks,
+            details,
+            counterfactual,
+            (binary_hash, ini_hash, runtime_hash),
+            physical,
+            refresh_errors_by_command if not args.no_refresh else None,
+            pair_classes,
+            technical_admitted=technical_admitted,
+        )
+        (testing / "admission_v2.json").write_text(
+            json.dumps(
+                {
+                    "protocol_version": "v2",
+                    "protocol_sha256": protocol_sha256,
+                    "retrospective": False,
+                    "tiers": tiers,
+                    "tier_checks": tier_records,
+                    "ped_a_source": ped_a_note,
+                    "refresh_errors_by_command": refresh_errors_by_command,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        print(json.dumps({"tiers": tiers}, indent=2))
+        log_replay_admitted = tiers["log_replay"] == "pass"
+    if args.research:
+        ok = research_admitted
+    elif args.protocol == "v2":
+        ok = log_replay_admitted
+    else:
+        ok = technical_admitted
+    if not ok:
         raise SystemExit(1)
 
 
