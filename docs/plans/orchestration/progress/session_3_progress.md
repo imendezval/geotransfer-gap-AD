@@ -31,11 +31,16 @@ Session effort: high (checked with get_session).
 ## Decisions made on Iñigo's behalf
 - (none yet)
 
-## In flight
+## In flight (paused ~21:50 UTC on the usage limit)
 - Asked Iñigo for the exiD Random100 definition (A task-agnostic like inD, recommended; B census draw; C no exiD Random; D site-balanced).
+- M2 runner v2 migration: Sonnet subagent in a worktree under `.claude/worktrees/` (files: run_german_200_batch.py, finalize_german_200_batch.py, scripts/prepare_german_200_retention_batch.py, tests). Smoke output goes to `runs/session_3/runner_smoke/`. Not reviewed or merged yet.
+- M3 review sheet v2: Sonnet subagent in a worktree (tools/review_sheet/*.py only). Outputs to `runs/session_3/review_v2/`. Not reviewed or merged yet.
+- If either subagent was cut off, its uncommitted changes stay in its worktree (`git worktree list`); review the diff there and finish or redo.
 
-## Next step
-- M2 and M3 in parallel (separate files).
+## Next step (on resume)
+- Review M2 and M3 diffs against their acceptance commands, merge each worktree into `session/s3-next-batch-v2`, commit as S3.M2 / S3.M3, run the frozen guard.
+- Then M4 (19 Ped A rows through the v2 runner; queue from the v1 plan rows; support files from `artifacts/german_200_v1_runs/overnight_batch_009/audits`), M5 ledger ingestion of v2 batch ledgers, M6 inD batch.
+- Open question found while planning M7/M8: no exiD or rounD scene has ever been through `admit_scene.py`; their conversion path is `levelx_pipeline_v1` with the W5 batch executor (`tools/experimental/.../levelx_batch_validation/`). Check gate compatibility on one rounD B1 converted scene (`runs/geographic_failure_multidataset/levelx_batch_validation/round_B1_conversion_v1`) before sizing steps 4–5.
 
 ## Follow-ups (not done)
 - From Iñigo's reviews: interactions cut off by the window end; pedestrians passing behind ego flagged by closeness (candidates for a v3 rule).
