@@ -1,0 +1,250 @@
+{
+  "version": "geotransfer_admission_v2",
+  "effective_date": "2026-12-02",
+  "status": "frozen",
+  "rule_version_field": "protocol_version",
+  "retrospective_flag": "retrospective",
+  "protocol_version_value": "v2",
+  "v1_frozen_statement": "v1 files (German-200 v1 selection, queues, gate outputs, receipts, evidence index, the v1 gate code path) are frozen and unchanged; v2 writes only new files, and every v2 row records protocol_version.",
+  "decision_ids": ["1A", "2B", "Ped A"],
+  "decisions_quoted": [
+    "Separate log-replay and reactive admission tiers. 100 + 100 counts the log-replay tier. Each scene is tagged with the tiers it passes.",
+    "Independence by unique ego, non-overlapping ego windows and a unique interaction actor, with recording-level (cluster) bootstrap statistics. Each scene logs its independence level simply, so stricter filtering stays possible later.",
+    "Keep the 0.6 m pedestrian box in the simulator. The physical audit judges an imputed-box contact by the pedestrian's centre point: centre outside the car is logged only; centre inside the car and ≥ 3 m from ego goes to human review; within 3 m of ego is still rejected."
+  ],
+  "confirmed_readings_quoted": {
+    "date": "2026-12-02",
+    "non_overlapping_ego_windows": "\"Non-overlapping ego windows\" means: within one recording, a track is ego in at most one scene, and a scene's ego track is not the ego or the interaction actor of any other selected scene whose window overlaps in time. Time overlap between scenes with different, unrelated egos is allowed and logged.",
+    "v1_evidence_under_v2": "v1 evidence under v2: v1 rows may be re-judged under v2 from their saved evidence (read-only) into a separate v2 ledger, flagged `retrospective: true` and always reported separately from prospective rows."
+  },
+  "gate_background": {
+    "source_file": "src/geotransfer_gap/validation/admit_scene.py",
+    "v1_traffic_protocol": "hybrid_startup",
+    "v1_gate_field": "technical_admitted",
+    "technical_set_definition": "every check the gate computes except research_only_checks",
+    "diagnostic_only_under_hybrid_startup": ["counterfactual_lifecycle", "exists:counterfactual_probe.json"],
+    "hybrid_technical_checks": [
+      "exists:lifecycle_trace_hybrid_startup.json",
+      "exists:counterfactual_hybrid_probe.json",
+      "hybrid_trace_current",
+      "hybrid_lifecycle",
+      "hybrid_counterfactual"
+    ],
+    "hybrid_research_only_checks": ["hybrid_us_mechanical_parity"]
+  },
+  "tiers": {
+    "log_replay": {
+      "definition": "every v1 technical check under hybrid_startup except the five hybrid_technical_checks, plus the two v2 checks",
+      "defined_by": "exclusion",
+      "excluded_v1_checks": [
+        "exists:lifecycle_trace_hybrid_startup.json",
+        "exists:counterfactual_hybrid_probe.json",
+        "hybrid_trace_current",
+        "hybrid_lifecycle",
+        "hybrid_counterfactual"
+      ],
+      "added_v2_checks": ["exists:counterfactual_probe.json", "expert_counterfactual_lifecycle"],
+      "v1_checks_always_present": [
+        "exists:evaluation_contract_expert.json",
+        "contract_current",
+        "evaluator_settings",
+        "behavior_bench_clean",
+        "exists:validation.json",
+        "binary_round_trip",
+        "ego_route",
+        "no_actor_crop",
+        "continuation_goals",
+        "goal_placed_near_window_end",
+        "background_goals_clear_source",
+        "exists:map_audit.json",
+        "geometry_source_current",
+        "legal_lateral_route_permissions_current",
+        "geometry",
+        "exists:map_semantics_audit.json",
+        "semantics_current",
+        "exists:physical_source_audit.json",
+        "physical_source_current",
+        "ego_boundary_clear",
+        "source_box_overlaps_resolved",
+        "exists:replay_validation.json",
+        "round_trip_replay",
+        "exists:evaluation_replay_probe.json",
+        "evaluation_replay",
+        "exists:spawn_evaluation_validation.json",
+        "births_and_exits",
+        "exists:parked_evaluation_validation.json",
+        "parked",
+        "exists:lifecycle_trace_expert.json",
+        "expert_trace_current",
+        "expert_lifecycle",
+        "ego_goal_event",
+        "goal_terminal_consistent",
+        "refresh_commands"
+      ],
+      "v1_checks_conditional": {
+        "when_late_arriving_tracks": ["exists:reset_evaluation_probe.json", "repeated_reset"],
+        "when_source_box_overlaps_exist_and_review_file_present": [
+          "exists:physical_overlap_review.json",
+          "physical_overlap_review_current",
+          "cross_record_aerial_evidence_current",
+          "physical_overlap_review_complete"
+        ],
+        "note": "exists:physical_overlap_review.json is computed only when physical_source_audit.json lists source_box_actor_overlaps; the other three are computed only when that file loads. A conditional check that is not computed is not part of the tier for that scene."
+      },
+      "refresh_commands": {
+        "prospective": "refresh errors are recorded per full command line; log_replay ignores errors from the hybrid-only commands",
+        "hybrid_only_commands": [
+          "trace_eval_lifecycle.py --traffic-mode hybrid_startup",
+          "audit_interaction_fidelity.py --traffic-mode hybrid_startup",
+          "probe_counterfactual.py ... --include-hybrid --require-hybrid --report-name counterfactual_hybrid_probe.json"
+        ],
+        "retrospective": "the v1 refresh_commands value is kept as is, because v1 keyed errors by script name only and cannot be attributed (conservative)"
+      },
+      "expert_counterfactual_lifecycle": {
+        "report": "counterfactual_probe.json",
+        "requires": {
+          "schema_version": 2,
+          "binary_sha256": "equals the current scene's",
+          "evaluation_ini_sha256": "equals the current scene's",
+          "runtime_source_sha256": "equals the current scene's",
+          "lateral_offset_m": 1.0,
+          "modes.expert.lifecycle_passed": true
+        },
+        "idm_mode": "not log replay; stays diagnostic",
+        "rationale": "v1's counterfactual_lifecycle also needs the IDM mode. On the 115 gated v1 rows the Expert mode of counterfactual_probe.json and of counterfactual_hybrid_probe.json agree in every row (5 fail, 110 pass), while using counterfactual_lifecycle would break the implication rule on 1 awaiting row whose IDM mode fails."
+      }
+    },
+    "reactive_smart": {
+      "definition": "exactly the v1 technical gate under hybrid_startup (technical_admitted)",
+      "rule": "log_replay v1-derived checks (v1_checks_always_present and the conditional ones) plus the five hybrid_technical_checks",
+      "v1_derived_checks": "log_replay.v1_checks_always_present, log_replay.v1_checks_conditional, gate_background.hybrid_technical_checks",
+      "excludes_v2_added_checks": true,
+      "refresh_commands": "all errors count, as in v1",
+      "equals_v1_field": "technical_admitted"
+    }
+  },
+  "tier_values": ["pass", "review_pending", "fail", "not_run"],
+  "tier_value_definitions": {
+    "pass": "every check of the tier passes",
+    "review_pending": "every check of the tier passes except some of review_pending_checks, which fail only because a physical overlap review is required and absent",
+    "fail": "any other outcome with a gate output",
+    "not_run": "no gate output exists (for example a source-screen rejection)"
+  },
+  "review_pending_checks": ["exists:physical_overlap_review.json", "source_box_overlaps_resolved"],
+  "review_pending_conditions": {
+    "review_file_missing": true,
+    "all_blocking_overlap_pairs_reviewable": true,
+    "reviewable_pair": "v1 reviewable_annotation_overlap is true, or the v2 Ped A class is review_imputed_vru; imputed_box_contact pairs are logged and never block",
+    "note": "if the review file exists but physical_overlap_review_current or physical_overlap_review_complete fails, or any blocking pair is not reviewable (for example rejected_near_ego), the value is fail"
+  },
+  "scene_record_tiers_shape": {"tiers": {"log_replay": "<tier_value>", "reactive_smart": "<tier_value>"}},
+  "implication_rules": [
+    {"if": {"tier": "reactive_smart", "value": ["pass"]}, "then": {"tier": "log_replay", "value": ["pass"]}},
+    {"if": {"tier": "reactive_smart", "value": ["review_pending"]}, "then": {"tier": "log_replay", "value": ["pass", "review_pending"]}}
+  ],
+  "implication_violation": "a bug; fail loudly",
+  "prospective_output": {
+    "file": "admission_v2.json",
+    "location": "testing/, next to the v1 gate file",
+    "contents": ["tiers", "per-check results that decided each tier", "protocol file SHA-256", "protocol_version: \"v2\""],
+    "v1_gate_file": "still written exactly as v1 would write it"
+  },
+  "counting": {
+    "target": "100 + 100",
+    "arms": ["Interactive100", "Random100"],
+    "tier_counted": "log_replay",
+    "requires": {
+      "log_replay": "pass, or review_pending resolved by a human accept",
+      "physical_and_geometry_gates": "pass, with pedestrian_option_a; a review_imputed_vru pair needs the human accept too",
+      "gate_checks_named": [
+        "exists:map_audit.json",
+        "geometry_source_current",
+        "legal_lateral_route_permissions_current",
+        "geometry",
+        "exists:physical_source_audit.json",
+        "physical_source_current",
+        "ego_boundary_clear",
+        "source_box_overlaps_resolved"
+      ],
+      "human_review": {
+        "directory": "configs/reviews_human_v1/",
+        "decision": "accept",
+        "reviewer": "must be a human",
+        "never_counts": "the 16 Codex reviews in configs/reviews/"
+      },
+      "independence_level_at_least": "L1"
+    },
+    "prospective_and_retrospective": "counted and reported separately"
+  },
+  "pedestrian_option_a": {
+    "decision": "Keep the 0.6 m pedestrian box in the simulator. The physical audit judges an imputed-box contact by the pedestrian's centre point: centre outside the car is logged only; centre inside the car and ≥ 3 m from ego goes to human review; within 3 m of ego is still rejected.",
+    "definitions": {
+      "imputed": "the source actor's dimension_imputed flag (src/geotransfer_gap/sources/ind.py:68), true when the source length or width is <= 0; inD has no VRU dims, so pedestrians get 0.6 x 0.6 m and cyclists 1.8 x 0.6 m",
+      "centre": "the VRU's source centre at each overlap step",
+      "inside": "inside the vehicle's box polygon at that step",
+      "ego_distance": "the physical audit's existing minimum_ego_box_gap_m",
+      "ego_distance_threshold_m": 3.0
+    },
+    "simulation_box_m": {"pedestrian": [0.6, 0.6], "cyclist": [1.8, 0.6]},
+    "applies_to": "any overlap pair where at least one actor has dimension_imputed = true (imputed cyclists too); all other pairs follow v1 unchanged",
+    "classes": {
+      "imputed_box_contact": {
+        "condition": "centre outside the vehicle box at every overlap step",
+        "effect": "logged; does not block"
+      },
+      "review_imputed_vru": {
+        "condition": "centre inside the vehicle box at some step and minimum_ego_box_gap_m >= 3.0",
+        "effect": "routed to human review"
+      },
+      "rejected_near_ego": {
+        "condition": "pair within 3.0 m of ego (minimum_ego_box_gap_m < 3.0)",
+        "effect": "rejected as in v1"
+      }
+    },
+    "precedence": "rejected_near_ego over review_imputed_vru over imputed_box_contact",
+    "never_a_pass_alone": "Ped A never turns a row into a pass on its own; at most it moves it to review"
+  },
+  "independence_levels": {
+    "L1": {
+      "minimum": true,
+      "rules": [
+        "unique ego track per recording",
+        "the ego is not the ego or interaction actor of a time-overlapping selected scene",
+        "the interaction actor is not the interaction actor of another selected scene in the same recording"
+      ]
+    },
+    "L2": {
+      "rules": ["L1", "no time overlap with any other selected scene in the same recording"]
+    },
+    "L3": {
+      "rules": ["L2", "moving context tracks are disjoint from every other selected scene (the v1 D3 rule)"]
+    }
+  },
+  "independence_selection": {
+    "method": "greedy in a fixed seeded order",
+    "every_selected_scene_meets": "L1",
+    "level_assignment": "each scene's level is the strictest level it meets given the others"
+  },
+  "independence_log_fields": [
+    "level",
+    "recording",
+    "ego_track_id",
+    "interaction_actor_ids",
+    "overlapping_scene_ids",
+    "shared_context_scene_ids",
+    "shared_context_track_count"
+  ],
+  "bootstrap": {
+    "B": 2000,
+    "seed": 20261202,
+    "resample": "recordings (clusters) with replacement",
+    "interval": "95% percentile"
+  },
+  "unchanged": [
+    "conversion",
+    "the 0.6 m simulation box",
+    "all other physical checks",
+    "all thresholds",
+    "the v1 gate code path and its outputs"
+  ]
+}
