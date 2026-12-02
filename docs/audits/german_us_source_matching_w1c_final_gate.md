@@ -38,7 +38,7 @@ The independent actor/map views show where the US controls were lost:
 
 Both eligible US controls are `fcff79597d67538f` in stage 1 and
 `3ab226436973775d` in stage 2. The other eight US candidates have one or more
-ego samples without a supported Lanelet association (2–23 samples per
+ego samples without a supported directed lane association (2–23 samples per
 candidate); their map disposition is `coverage_unavailable`. The previous
 v1 result held all ten because it counted vehicle actors with no valid samples
 in steps 10–85 as empty-overlap coverage failures. The v2 screen excludes and
@@ -63,10 +63,11 @@ rows; 267 other frozen rows remain `task_outside_frozen_scope`.
 ## Actor, map, and dropped-observation evidence
 
 All 111 German control candidates have route-linked map exposure. The actor
-screen alone leaves 81 clear, 10 exposed, and 20 unresolved. Crosswalk boxes
-intersect the ego route in 87 control windows; 91 have route-linked regulatory
-relations, with 67 containing both. The 10 sustained lead exposures overlap
-map exposure. Regulatory applicability is unresolved in 109 control rows; the
+screen alone leaves 81 clear, 10 exposed, and 20 unresolved. Same-step oriented
+ego footprints overlap source crosswalk polygons in 87 control windows; 91
+have route-linked regulatory relations, with 67 containing both. The 10
+sustained lead exposures overlap map exposure. Regulatory applicability is
+unresolved in 109 control rows; the
 other two have route-linked evidence without legal adjudication.
 
 All 33 German following rows fail the actor-only gate: 24 have directed
@@ -98,8 +99,11 @@ ego samples dropped by this condition, or relevant unscreened lead samples.
 There were 189 per-window actor occurrences with unsupported source dimensions; their
 dimension support remains explicit in the ordinary actor screen.
 
-The two frozen W1b regression windows remain accepted under the same W1c source
-and map predicates. Their verified regression receipt SHA-256 is
+Both frozen W1b regression checks passed, while both source windows remain
+withheld as controls. The recording 6 case has partial-lead exposure; the
+recording 5 case has crosswalk and conflicting route-linked regulatory
+evidence. Rule applicability remains unadjudicated. Their verified regression
+receipt SHA-256 is
 `d5186b5e6021164ba4fed9f57d2c2072cae1c40e2017b80d7b5b0e08beb369db`.
 
 ## Pair funnel
