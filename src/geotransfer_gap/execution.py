@@ -10,6 +10,7 @@ import sys
 from typing import Literal, get_args
 import uuid
 from .config import settings, tool_path, ensure_bench
+from .runtime.goal_profiles import DEFAULT_PROFILE, PROFILES, resolve_goal_profile
 from .artifacts import (
     scene_root,
     read_json,
@@ -58,6 +59,7 @@ class RunProtocol:
     preset: Literal["smart_hybrid_baseline"] | None
     bb_args: tuple[str, ...]
     capture_evaluation: bool = False
+    goal_profile: str | None = None
 
 
 def build_parser():
@@ -111,6 +113,13 @@ def build_parser():
     parser.add_argument("--capture-evaluation", action="store_true",
                         help="Capture optional native evaluation evidence for matrix runs")
     parser.add_argument(
+        "--goal-profile",
+        choices=sorted(PROFILES),
+        default=None,
+        help="Native goal parameters for matrix runs (missing means urban_v1); "
+             "must agree with any manifest row goal_profile",
+    )
+    parser.add_argument(
         "--bb-args",
         nargs=argparse.REMAINDER,
         default=None,
@@ -150,10 +159,13 @@ def normalize_protocol(args) -> RunProtocol:
             preset=None,
             bb_args=(),
             capture_evaluation=args.capture_evaluation,
+            goal_profile=args.goal_profile,
         )
 
     if args.capture_evaluation:
         raise ValueError("--capture-evaluation requires an --ego/--traffic matrix controller pair")
+    if args.goal_profile is not None:
+        raise ValueError("--goal-profile requires an --ego/--traffic matrix controller pair")
 
     if args.preset is not None:
         if args.planner not in (None, "smart"):
@@ -317,8 +329,13 @@ def _run_matrix(protocol, rows, resume):
     # default runs; the new field exists only in explicitly opted-in batches.
     if protocol.capture_evaluation:
         config["capture_evaluation"] = True
+    # Resolve every row's profile before any work starts; a flag/row conflict or an
+    # unknown name aborts the batch. Default (urban_v1) batches record nothing new.
+    profiles = [resolve_goal_profile(protocol.goal_profile, row.get("goal_profile"))
+                for row in rows]
+    record_profile = any(name != DEFAULT_PROFILE for name in profiles)
     expected = []
-    for row in rows:
+    for row, goal_profile in zip(rows, profiles):
         root = scene_root(row["root"])
         name = root.name
         if protocol.manifest and row["name"] != name:
@@ -334,6 +351,7 @@ def _run_matrix(protocol, rows, resume):
             "slot_id": slot_id(name, protocol.ego, protocol.traffic, protocol.traffic_startup),
             "scene": reference(root), "name": name, "inputs": inputs, "blocked_reason": blocked,
             **config,
+            **({"goal_profile": goal_profile} if record_profile else {}),
         })
 
     def command_for(row, folder):
@@ -344,6 +362,8 @@ def _run_matrix(protocol, rows, resume):
             "--traffic-startup", protocol.traffic_startup, "--steps", str(protocol.steps),
             "--output", str(folder / "trace.json"),
         ]
+        if row.get("goal_profile", DEFAULT_PROFILE) != DEFAULT_PROFILE:
+            command += ["--goal-profile", row["goal_profile"]]
         if protocol.capture_evaluation:
             command.append("--capture-evaluation")
         return command
@@ -377,6 +397,8 @@ def main(argv=None):
         else read_manifest(protocol.manifest)
     )
 
+    if protocol.selection != "matrix" and any("goal_profile" in row for row in rows):
+        ap.error("manifest row goal_profile requires an --ego/--traffic matrix controller pair")
     if protocol.selection == "matrix":
         try:
             return _run_matrix(protocol, rows, args.resume)

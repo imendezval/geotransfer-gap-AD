@@ -4,6 +4,7 @@ import math
 import hashlib
 from pathlib import Path
 from geotransfer_gap.config import settings, ensure_bench
+from geotransfer_gap.runtime.goal_profiles import DEFAULT_PROFILE, get_profile
 
 
 def short_alias(root):
@@ -18,7 +19,7 @@ def short_alias(root):
     return alias
 
 
-def evaluation_env(root, **overrides):
+def evaluation_env(root, goal_profile=DEFAULT_PROFILE, **overrides):
     ensure_bench()
     from . import late_spawn_runtime
 
@@ -35,8 +36,7 @@ def evaluation_env(root, **overrides):
         action_type="continuous",
         control_mode="control_evaluation",
         goal_behavior=3,
-        goal_radius=2.0,
-        goal_speed=20.0,
+        **get_profile(goal_profile),
         ini_file=str(settings().bench / "pufferlib/config/evaluation.ini"),
         resample_frequency=0,
     )

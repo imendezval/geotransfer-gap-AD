@@ -9,6 +9,7 @@ from geotransfer_gap.config import ensure_bench
 from geotransfer_gap.planners.expert_controller import ExpertController
 from geotransfer_gap.planners.idm_controller import IDMController
 from geotransfer_gap.runtime.actor_index import ActorIndex
+from geotransfer_gap.runtime.goal_profiles import DEFAULT_PROFILE, PROFILES, profile_record
 from geotransfer_gap.runtime.scheduler import EpisodeScheduler
 from geotransfer_gap.runtime.startup_policy import StartupPolicy
 from geotransfer_gap.runtime.matrix_inputs import binary_path, load_binary, load_source_hold
@@ -123,6 +124,8 @@ def build_parser():
     parser.add_argument("--traffic", choices=("expert", "idm", "ppo", "smart"), required=True)
     parser.add_argument("--traffic-startup", choices=("immediate", "source_hold"), default="immediate")
     parser.add_argument("--steps", type=int, default=91)
+    parser.add_argument("--goal-profile", choices=sorted(PROFILES), default=DEFAULT_PROFILE,
+                        help="Named native goal parameters (default: urban_v1)")
     parser.add_argument("--capture-evaluation", action="store_true",
                         help="Write optional hash-bound native evaluation evidence")
     parser.add_argument("--output", type=Path, required=True)
@@ -227,7 +230,7 @@ def main(argv=None):
     np.random.seed(0)
     lifecycle = []
     evaluation_capture = None
-    env = evaluation_env(root)
+    env = evaluation_env(root, goal_profile=args.goal_profile)
     native_settings = {
         "ini": env.ini_file, "dynamics_model": env.dynamics_model,
         "action_type_flag": env._action_type_flag,
@@ -297,6 +300,7 @@ def main(argv=None):
             "research_admission_status": "not_established",
         }
     write_json(args.output, report)
+    write_json(args.output.with_name("goal_profile.json"), profile_record(args.goal_profile))
     if evaluation_capture is not None:
         from geotransfer_gap.evaluation.capture import CAPTURE_FILENAME
 
