@@ -874,7 +874,7 @@ def make_report(receipt: dict[str, Any], output_dir: Path) -> str:
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         *stage_rows,
         "",
-        f"The four following-only, six control-only, and one dual-flag candidate retain their original masks; the dual-flag record is counted once under following precedence. Out-of-scored-interval vehicle actor exclusions are retained by scenario in the receipt. The WOMD proto has no recording/log identity field; do not infer independence from scenario IDs.",
+        f"Three following-only, six control-only, and one dual-flag candidate retain their original masks; the dual-flag record is counted once under following precedence, for four following-class rows total. Out-of-scored-interval vehicle actor exclusions are retained by scenario in the receipt. The WOMD proto has no recording/log identity field; do not infer independence from scenario IDs.",
         "",
         f"Germany rechecked the exact **{summary['german_windows']}** census rows: **{summary['german_gate_attempted']}** deep-gate rows (111 W1a control candidates and 33 braking-response following rows) plus **{summary['german_task_outside']}** frozen task-outside rows. Current hashes for all pinned source tracks, metadata, recording metadata, Lanelet2 maps, and OpenDRIVE maps were verified against W1a.",
         "",
