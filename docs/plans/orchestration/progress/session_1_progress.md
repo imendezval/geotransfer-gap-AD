@@ -60,3 +60,6 @@ All in `tools/catalog_exid_source_tasks.py` (v4 line numbers).
 - Census key `ramp_internal_by_kind_pair` also holds none→entry and exit→none (kinds shown in key); `unregistered_ramp_transitions_by_kind_pair` expected empty.
 - Census schema string `...census-v6` (protocol pins only the pool schema, kept v5).
 - After freezing: set `PROTOCOL_V6_SHA256` in tools/catalog_exid_source_tasks_v6.py to the frozen hash and change status to `frozen_before_scan`.
+
+## Review follow-up (2026-12-02 18:00 UTC, from Iñigo's review of scene 15, Interactive100-5-49309744d633)
+- inD windows are fixed 9 s around the source event and are not checked for interaction completion: in scene 15 ego slows for crossing pedestrians but the window ends before ego passes them. Guidance given: Q2 = yes when ego's response is inside the window; no only if the interaction never reaches ego within the window. Iñigo asked to note "cut off before ego passes" on such scenes. If common, Session 2 could add a "conflict point passed within window" check as a new protocol version (frozen admissions unchanged).
