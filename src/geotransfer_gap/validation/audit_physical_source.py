@@ -90,7 +90,114 @@ def polygon_gap(a, b):
     return best
 
 
-def audit(root):
+# --- Protocol v2: "pedestrian option A" -------------------------------------
+# Decision (Inigo): "Keep the 0.6 m pedestrian box in the simulator. The physical
+# audit judges an imputed-box contact by the pedestrian's centre point: centre
+# outside the car is logged only; centre inside the car and >= 3 m from ego goes
+# to human review; within 3 m of ego is still rejected."
+# v2 only reclassifies overlap pairs in which an actor has an imputed box
+# (`dimension_imputed`); everything else keeps its v1 outcome. v2 never admits
+# a row: "clear" still needs the technical gate and human review.
+
+EGO_GAP_REVIEW_MIN_M = 3.0
+
+
+def point_box_distance(point, obj, t):
+    """Distance from a point to the oriented box of `obj` at step t (0.0 if inside)."""
+    pos = obj["position"][t]
+    c, s = (math.cos(obj["heading"][t]), math.sin(obj["heading"][t]))
+    dx, dy = (point[0] - pos["x"], point[1] - pos["y"])
+    lx, ly = (dx * c + dy * s, -dx * s + dy * c)
+    return math.hypot(
+        max(abs(lx) - obj["length"] / 2, 0.0), max(abs(ly) - obj["width"] / 2, 0.0)
+    )
+
+
+def overlap_steps(a, b):
+    """Steps at which two source boxes overlap (same SAT test as the v1 audit)."""
+    return [
+        t
+        for t in range(len(a["valid"]))
+        if a["valid"][t] and b["valid"][t] and boxes_overlap(a, b, t)
+    ]
+
+
+def classify_overlap_pair_v2(a, b, detail):
+    """Classify one overlap pair from its scene objects and its v1 detail record."""
+    imputed = [bool(a.get("dimension_imputed")), bool(b.get("dimension_imputed"))]
+    gap = detail.get("minimum_ego_box_gap_m")
+    inside, closest = (set(), None)
+    steps = overlap_steps(a, b) if any(imputed) else []
+    for obj, other, flag in ((a, b, imputed[0]), (b, a, imputed[1])):
+        if not flag:
+            continue
+        for t in steps:
+            pos = obj["position"][t]
+            dist = point_box_distance((pos["x"], pos["y"]), other, t)
+            if dist == 0.0:
+                inside.add(t)
+            if closest is None or dist < closest[1]:
+                closest = (t, dist)
+    if detail.get("reviewable_annotation_overlap"):
+        cls, blocks, review = ("v1_reviewable", False, True)
+    elif not any(imputed):
+        cls, blocks, review = ("v1_rule", True, False)
+    elif gap is None:
+        cls, blocks, review = ("v1_rule_gap_none", True, False)
+    elif gap < EGO_GAP_REVIEW_MIN_M:
+        cls, blocks, review = ("rejected_near_ego", True, False)
+    elif inside:
+        cls, blocks, review = ("review_imputed_vru", False, True)
+    else:
+        cls, blocks, review = ("imputed_box_contact", False, False)
+    return {
+        "class": cls,
+        "track_ids": [a["id"], b["id"]],
+        "dimension_imputed": imputed,
+        "types": [a["type"], b["type"]],
+        "minimum_ego_box_gap_m": gap,
+        "centre_inside_steps": sorted(inside),
+        "closest_centre_step": closest[0] if closest else None,
+        "closest_centre_distance_m": closest[1] if closest else None,
+        "blocks": blocks,
+        "needs_review": review,
+    }
+
+
+def physical_v2_report(objects, v1_report, ego_id):
+    """Row-level v2 physical verdict from scene objects and the v1 audit report."""
+    by_id = {str(obj["id"]): obj for obj in objects}
+    pairs = {}
+    for pair_id, detail in v1_report.get("source_box_actor_overlap_details", {}).items():
+        a_id, b_id = detail["track_ids"]
+        pairs[pair_id] = classify_overlap_pair_v2(
+            by_id[str(a_id)], by_id[str(b_id)], detail
+        )
+    reasons = []
+    if str(ego_id) in v1_report.get("source_box_boundary_contacts", {}):
+        reasons.append("source_ego_box_boundary_contact")
+    blocking = {p["class"] for p in pairs.values() if p["blocks"]}
+    if blocking & {"v1_rule", "v1_rule_gap_none"}:
+        reasons.append("unreviewable_source_box_overlap")
+    if "rejected_near_ego" in blocking:
+        reasons.append("rejected_near_ego")
+    if reasons:
+        status = "rejected"
+    elif any(p["needs_review"] for p in pairs.values()):
+        status = "review"
+    else:
+        status = "clear"
+    return {
+        "protocol_version": "v2",
+        "physical_v2_status": status,
+        "blocking_reasons": reasons,
+        "ego_track_id": str(ego_id),
+        "pair_classes": dict(Counter(p["class"] for p in pairs.values())),
+        "pairs": pairs,
+    }
+
+
+def audit(root, protocol="v1", v2_output=None):
     testing = root / "testing"
     validation = json.loads((testing / "validation.json").read_text())
     scene = json.loads(next(testing.glob("ind_*.json")).read_text())
@@ -236,9 +343,18 @@ def audit(root):
         json.dumps(report, indent=2) + "\n"
     )
     print(json.dumps(report, indent=2))
+    if protocol == "v2":
+        ego_id = validation.get("ego_track", validation.get("ego_track_id"))
+        v2 = physical_v2_report(objects, report, ego_id)
+        out = v2_output or testing / "physical_source_audit_v2.json"
+        Path(out).write_text(json.dumps(v2, indent=2) + "\n")
+        print(json.dumps(v2, indent=2))
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, required=True)
-    audit(ap.parse_args().root.resolve())
+    ap.add_argument("--protocol", choices=("v1", "v2"), default="v1")
+    ap.add_argument("--v2-output", type=Path, default=None)
+    args = ap.parse_args()
+    audit(args.root.resolve(), args.protocol, args.v2_output)
