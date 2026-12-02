@@ -23,7 +23,7 @@ Session effort: high (checked with get_session).
 | M6 review sheet | accepted | 24aa060 | 79 scene pages + index under runs/session_1/review_v1/pages (viewer per scene, ~1.6 MB each, jump-to-step chips). Server `tools/review_sheet/serve.py` on 127.0.0.1:8765 writes configs/reviews_human_v1/<id>.json atomically. 0 of 81 flagged pairs involve an imputed box (all 162 actors are cars with real dims). Subagent full suite: 761 passed, 1 skipped. |
 | M7 pilot with Iñigo | done | (reviews committed at wrap-up) | Iñigo reviewed 2 scenes (Random100-1-5a28ea459305, Random100-2-c3394652267d, both accept) at ~30 s per scene; no blocking friction. He asked whether Random Q2 is always yes; clarified: yes only if ego's route and goal are sensible. Possible follow-up: show the Random Q2 criterion more explicitly on the page. |
 | M4d v6 full scan + report | accepted | (this commit) | 93 recordings / 7 sites, receipt complete (87415cd5…523c), 1h21m, RSS 4.3 GB (/usr/bin/time) / 4.9 GB (in-process). 28,810 options, 23,413 chosen, 20,616 eligible. Following 16,754/13,667, lane change 5,580/1,508, braking 74/0, entry 3,229/2,512, exit 3,173/2,929, uncontested 0, stop 0. Non-ramp families' phase options identical to v5 in all 93 recordings; pilot figures reproduced. Entry events 2,248 directed + 7,296 lateral (1,332 unsupported); exit 716 directed (all site 0) + 5,005 lateral (119 unsupported). Exit 0 at sites 4 (no none→exit transition) and 6 (all 494 transitions lack a 226-frame window, ad-hoc check). Surprise: 940 unregistered ramp transitions (expected empty; likely emergency-lane lanelets, not verified). Report: docs/audits/w5a_exid_source_expansion_report_v6.md. |
-| M8 wrap-up | | | |
+| M8 wrap-up | done | (this commit) | 12 human reviews committed (12 accept). Full suite 845 passed, 1 skipped, 12 subtests. FROZEN OK. Branch pushed per Iñigo's 16:33 UTC instruction (no PR). |
 
 ## In flight
 - v6 scan done (M4d). Iñigo continues reviews: configs/reviews_human_v1/ has 12 files at 18:55 local (12 accept); committed at wrap-up, later ones commit with his next session.
@@ -35,7 +35,7 @@ Session effort: high (checked with get_session).
 - M2 and M5 run in worktrees in parallel with M1, since they touch disjoint files.
 
 ## Next step
-- Review M1, M2, M5 as they return.
+- Session 2: selection over the v6 census. Iñigo: continue reviews (server command in M6 row); new review files need a commit.
 
 ## Test count
 - 731 passed, 1 skipped (baseline). After M5: 737 passed, 1 skipped (subagent run). After M1+M5: 749 passed, 1 skipped (orchestrator run). After v6 scan: 845 passed, 1 skipped, 12 subtests (`pytest -q -p no:cacheprovider tests tools`, orchestrator run).

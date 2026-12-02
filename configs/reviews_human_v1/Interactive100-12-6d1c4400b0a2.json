@@ -1,0 +1,14 @@
+{
+  "schema": "human_review_v1",
+  "reviewer": "Iñigo (human)",
+  "reviewed_utc": "2026-12-02T16:50:33Z",
+  "candidate_id": "Interactive100-12-6d1c4400b0a2",
+  "q1_faithful": "yes",
+  "q2_task": "yes",
+  "q3_overlaps": "not_applicable",
+  "note": "",
+  "source_window_identity_sha256": "6d1c4400b0a2c3e7ab4bca7b1bad4376abe1117efc93e5229d6288bc8faaafd9",
+  "converted_binary_sha256": "24c350752ff9ec5380fb0d61f9da560a04d707e1b8eaf3a8e50986723b0d66ce",
+  "sheet_version": "review_sheet_v1",
+  "decision": "accept"
+}

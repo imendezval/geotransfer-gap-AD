@@ -1,0 +1,14 @@
+{
+  "schema": "human_review_v1",
+  "reviewer": "Iñigo (human)",
+  "reviewed_utc": "2026-12-02T16:53:31Z",
+  "candidate_id": "Interactive100-9-67546a09c0ca",
+  "q1_faithful": "yes",
+  "q2_task": "yes",
+  "q3_overlaps": "not_applicable",
+  "note": "Pedestrian crossing from behind though",
+  "source_window_identity_sha256": "67546a09c0cae4ca0bcbd105aac704a148d177430a66913dcbcdd8e22b61ac58",
+  "converted_binary_sha256": "cf1d53f1154e60230b687b02a4861f7f9d5c25474e243096b2fb04a2f3222d84",
+  "sheet_version": "review_sheet_v1",
+  "decision": "accept"
+}
