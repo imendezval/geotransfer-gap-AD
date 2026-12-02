@@ -53,7 +53,7 @@ PROTOCOL_V6_SCHEMA = "geotransfer-gap-w5a-exid-source-discovery-v6"
 # Expected sha256 of the frozen v6 protocol. None while v6 is a draft (every run is
 # refused by the status gate anyway); set it when the protocol is frozen. The hash
 # actually bound into the outputs is always the one computed from the file at run time.
-PROTOCOL_V6_SHA256: str | None = None
+PROTOCOL_V6_SHA256: str | None = "de793ffebda9e32ad2a391004799171f2ebc887e08d581f66a6fabc63d444a59"
 FROZEN_STATUSES = frozenset({"frozen_before_scan"})
 OUTPUT_DEFAULT = Path("runs/session_1/exid_v6")
 CENSUS_SCHEMA = "geotransfer-gap-w5a-exid-candidate-census-v6"

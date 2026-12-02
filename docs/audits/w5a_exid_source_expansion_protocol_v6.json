@@ -480,8 +480,8 @@
     "source_rate_hz": 25,
     "unit": "one exiD source vehicle track and one first eligible 9-second source phase in one recording"
   },
-  "status": "draft_awaiting_approval",
-  "status_note": "Draft for approval; becomes frozen only when Inigo approves it. No v6 scan has been run and no v6 code exists. Thresholds in this file are never tuned from pilot or full-run counts; v6 is a source-only census, not a selection.",
+  "status": "frozen_before_scan",
+  "status_note": "Approved by Iñigo on 2026-12-02 with route-gate option A (lateral edge allowed anywhere in the 226-frame window, as for lane_change_interaction), frozen before any v6 pilot or scan. Thresholds in this file are never tuned from pilot or full-run counts; v6 is a source-only census, not a selection.",
   "v5_changes": [
     {
       "changed": "families[leader_braking].definition",
@@ -634,7 +634,7 @@
           "map_lateral_edges": "tools/catalog_exid_source_tasks.py lane_change_edges (line 332): both lanelets subtype highway, same shared boundary way id and node list on opposite sides, boundary tags type=line_thin and subtype=dashed, first-segment direction cosine > 0.5, and only edges that are the single candidate for their (source lanelet, side) are kept; stored as map_obj['lateral_edges'] by make_map_data",
           "witness_and_interval": "target_lane_witness (line 767) is called with the same +/-12-frame interval, 50 m and 5-frame clause as before"
         },
-        "route_support_note": "tools/catalog_exid_source_tasks.py route_support (line 527) admits dashed-lateral edges only when family == lane_change_interaction, so without the consequential edit to route_support every lateral entry_merge/exit phase would fail the source gate route_transition_not_supported_by_map_topology. v6 admits the same lateral edge set for entry_merge and exit, mirroring lane_change_interaction. Alternative for approval: admit lateral edges only at the event transition itself (stricter)."
+        "route_support_note": "tools/catalog_exid_source_tasks.py route_support (line 527) admits dashed-lateral edges only when family == lane_change_interaction, so without the consequential edit to route_support every lateral entry_merge/exit phase would fail the source gate route_transition_not_supported_by_map_topology. v6 admits the same lateral edge set for entry_merge and exit, mirroring lane_change_interaction. Option A (lateral edge allowed anywhere in the 226-frame window) approved by Iñigo on 2026-12-02; the stricter option B (admit lateral edges only at the event transition itself) was not approved."
       },
       "id": "lateral_ramp_transitions_count",
       "reason": "About 90% of undirected entry-lane to non-ramp transitions cross a dashed boundary with the laneChange flag set, which v4/v5 wording ('explicit map directed connection') counts as unsupported."
