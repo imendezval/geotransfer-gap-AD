@@ -375,6 +375,17 @@ def evaluate_queries(queries: Mapping[str, str], namespace: dict) -> dict:
     return out
 
 
+# Iñigo, 2026-12-03 (option A): rounD rows with a named interaction count as Interactive100;
+# the site-0 control rows count toward neither arm. A future rounD Random100 uses a
+# task-agnostic draw (as exiD), not these family-selected rows.
+ROUND_ARM_RULE = "round_arm_rule_v1"
+ROUND_INTERACTIVE_FAMILIES = ("mapped_entry", "mapped_exit", "mapped_circulation", "vru_crosswalk_transit_copresence")
+
+
+def round_arm(family: str | None) -> str | None:
+    return "Interactive100" if family in ROUND_INTERACTIVE_FAMILIES else None
+
+
 def apply_levelx_prospective(rows: list[dict], prospective: Sequence[dict], reviews: Mapping[str, Mapping]) -> None:
     """Put v2 LevelX batch rows into ``rows`` (in place): a row with the scene_id of a supply row
     replaces it at its position, others are appended; then statuses and independence (L1, per
@@ -383,6 +394,8 @@ def apply_levelx_prospective(rows: list[dict], prospective: Sequence[dict], revi
     placed = []
     for p in prospective:
         p = dict(p)
+        if p["dataset"] == "rounD" and p.get("arm") is None:
+            p["arm"], p["arm_rule"] = round_arm(p.get("family")), ROUND_ARM_RULE
         p["human_review"] = dict(reviews[p["scene_id"]]) if p["scene_id"] in reviews else None
         if p["scene_id"] in position:
             old = rows[position[p["scene_id"]]]

@@ -198,3 +198,9 @@ def test_levelx_prospective_rows_replace_supply_rows_in_place():
     assert rows[0]["v2_status"] == "awaiting_human_review" and rows[0]["supply_role"] == "primary_batch"
     assert rows[1]["v2_status"] == "rejected_log_replay" and rows[1]["supply_role"] is None
     L.assert_ledger(rows)
+
+
+def test_round_arm_rule():
+    assert L.round_arm("mapped_entry") == "Interactive100"
+    assert L.round_arm("vru_crosswalk_transit_copresence") == "Interactive100"
+    assert L.round_arm("site0_mapped_control") is None

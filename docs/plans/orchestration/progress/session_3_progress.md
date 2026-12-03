@@ -50,7 +50,7 @@ Session effort: high (checked with get_session).
 | M10 exiD | accepted | e762aab + this commit | Random selector (option A) → 8 rows (first 8 units examined; sites 1 and 4). Pilot `runs/levelx_v2_batches/s3_step4_exid_pilot`: 32 rows, 30 to review (23 I, 7 R), 2 fail expert_counterfactual_lifecycle; 0 physical/geometry. exiD background scale ×1 and rounD ×10 checked visually. Ledger 21,106 rows; review sheet 283 scenes (0 viewer failures). |
 
 ## In flight
-- Nothing running. Waiting on Iñigo: rounD arm rule; reviews (283 scenes on the sheet; restart serve.py).
+- Nothing running. rounD arm rule decided (A, `round_arm_rule_v1` in ledger_v2.py). Waiting on Iñigo's reviews (283 scenes; restart serve.py).
 
 ## Next step
 - After reviews: `GEOTRANSFER_PROJECT=$PWD .venv/bin/python tools/build_ledger_v2.py` refreshes `runs/session_3/tally_v2.json`.

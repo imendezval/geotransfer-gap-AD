@@ -58,7 +58,7 @@ The v2 admission check was made dataset-aware first (`src/geotransfer_gap/scene_
 | mapped_exit | 1 | 0 | 0 | 1 |
 | vru_crosswalk_transit_copresence | 1 | 1 | 0 | 0 |
 
-Both physical rejections are `source_ego_box_boundary_contact`. reactive_smart passes 1 of 12. rounD rows have no arm yet, so they are not counted toward 100 + 100.
+Both physical rejections are `source_ego_box_boundary_contact`. reactive_smart passes 1 of 12. Arm rule `round_arm_rule_v1` (Iñigo, 2026-12-03, option A): rows with a named interaction (entry, exit, circulation, crosswalk) are Interactive100; the site-0 control rows count toward neither arm; a future rounD Random100 uses a task-agnostic draw. Under it, 5 of the 8 rows awaiting review are Interactive100 and 3 control rows are uncounted.
 
 ## Step 4: exiD v2 pilot (`runs/levelx_v2_batches/s3_step4_exid_pilot`)
 
@@ -71,16 +71,16 @@ Both physical rejections are `source_ego_box_boundary_contact`. reactive_smart p
 
 reactive_smart passes 5 of 32. The exiD log-replay yield (30/32) is much higher than inD's; exiD has no pedestrians and few overlapping boxes, which removes the main inD rejection causes. It rests on 32 scenes from 7 sites.
 
-## Totals with exiD (ledger `runs/session_3/ledger_v2.jsonl`)
+## Totals with exiD and rounD (ledger `runs/session_3/ledger_v2.jsonl`)
 
 | Arm | Counted | Awaiting human review (inD + exiD) | Gap to 100 |
 | --- | --- | --- | --- |
-| Interactive100 | 8 | 117 + 23 = 140 | 92 |
+| Interactive100 | 8 | 117 + 23 + 5 rounD = 145 | 92 |
 | Random100 | 8 | 111 + 7 = 118 | 92 |
 
-Plus 8 rounD rows awaiting review with no arm.
+Plus 3 rounD control rows awaiting review with no arm (not counted).
 
 ## Not run (remaining)
 
 - Planner runs with the `highway_v1` goal profile on exiD.
-- A rounD arm rule (which rounD rows count as Interactive100 or Random100) has not been decided.
+- A rounD Random100 batch (task-agnostic draw) has not been selected.
