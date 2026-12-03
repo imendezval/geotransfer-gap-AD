@@ -98,6 +98,7 @@ PIPELINE_TOOLS = (
     "artifacts.py",
     "provenance.py",
     "source_only_protocol.py",
+    "scene_source.py",
 )
 
 
@@ -113,8 +114,8 @@ def producer_path(name: str) -> Path:
     try:
         return tool_path(name)
     except KeyError:
-        for package in ("corpus", "validation"):
-            local = PROJECT_ROOT / "src/geotransfer_gap" / package / name
+        for package in ("corpus", "validation", "."):
+            local = (PROJECT_ROOT / "src/geotransfer_gap" / package / name).resolve()
             if local.is_file():
                 return local
         raise
