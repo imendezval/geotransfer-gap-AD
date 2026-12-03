@@ -42,13 +42,19 @@ Session effort: high (checked with get_session).
 - Step 3 size 110 Interactive + 100 Random, as in the approved proposal.
 - Step 2 queue rows carry the v1 candidate_id so existing and future reviews key to the same scene.
 
+## Steps 4–5 (2026-12-03, Iñigo chose A: port the gate to LevelX)
+| Milestone | State | Commit | Notes |
+| --- | --- | --- | --- |
+| M9 port | accepted | f740ba7 | `scene_source.py` (scene JSON, source dir, recording meta, maps, road/lane-change subtypes, background scale, LevelX references). 34 tools glob any `ind_/round_/exid_` scene; gate map/physical/contract tools, review assets and viewer read the scene's dataset. `artifacts.py` untouched (in the inD converter fingerprint). Lane oracle probe extended to 15 maps (5 inD identical to v1 oracle, 3 rounD, 7 exiD; all pass); new oracle `runs/session_3/lane_oracle_v2/audits/source_lane_change_native_oracle.json` (the inD runner now needs this one: `source_lane_changes.py` changed). inD proof: 6 smoke scenes re-gated, every gate check and tier identical; diffs only code hashes, contract paths and simulator run-to-run noise (track 17 reached_goal in r20 flips 0/82 between identical runs; headings differ ~1e-42). |
+| M8 rounD | accepted | 73f6258 | `run_levelx_v2_batch.py`; step 5 `runs/levelx_v2_batches/s3_step5_round_b1`: 12/12 binaries byte-identical to frozen B1; 8 to review, 2 log_replay fail, 2 physical. Arm unassigned (asked Iñigo). |
+| M10 exiD | accepted | e762aab + this commit | Random selector (option A) → 8 rows (first 8 units examined; sites 1 and 4). Pilot `runs/levelx_v2_batches/s3_step4_exid_pilot`: 32 rows, 30 to review (23 I, 7 R), 2 fail expert_counterfactual_lifecycle; 0 physical/geometry. exiD background scale ×1 and rounD ×10 checked visually. Ledger 21,106 rows; review sheet 283 scenes (0 viewer failures). |
+
 ## In flight
-- Nothing running. Waiting on Iñigo: A/B/C for porting the v2 gate to LevelX (steps 4–5), asked ~01:35 Berlin.
+- Nothing running. Waiting on Iñigo: rounD arm rule; reviews (283 scenes on the sheet; restart serve.py).
 
 ## Next step
-- If A: make the gate's validation tools dataset-aware (scene file name, source folder, map lookup via `sources/levelx.py`), prove inD outputs unchanged, then gate rounD B1 (12) and the exiD pilot (24 Interactive frozen + 8 Random to select with a task-agnostic exiD window catalog).
-- Iñigo: restart `tools/review_sheet/serve.py` to see all 245 scenes; reviews drive the counts.
-- Re-run `GEOTRANSFER_PROJECT=$PWD .venv/bin/python tools/build_ledger_v2.py` after reviews to refresh `runs/session_3/tally_v2.json`.
+- After reviews: `GEOTRANSFER_PROJECT=$PWD .venv/bin/python tools/build_ledger_v2.py` refreshes `runs/session_3/tally_v2.json`.
+- Planner runs on exiD with `--goal-profile highway_v1`.
 
 ## Follow-ups (not done)
 - From Iñigo's reviews: interactions cut off by the window end; pedestrians passing behind ego flagged by closeness (candidates for a v3 rule).

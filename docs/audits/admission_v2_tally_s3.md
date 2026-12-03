@@ -46,6 +46,41 @@ Physical rejection reasons (a row can carry several): Interactive rejected_near_
 
 Rate (b) still rests on 17 reviews, nearly all of clean (log_replay pass) scenes; review_pending scenes may be accepted less often.
 
-## Not run
+## Step 5: rounD B1 under v2 (`runs/levelx_v2_batches/s3_step5_round_b1`)
 
-- **exiD pilot (step 4)** and **rounD B1 (step 5)**: blocked. The v2 gate's validation tools are inD-specific (they look for `ind_*.json`, read the inD source folder and look up maps the inD way). rounD B1 scene 1 converts byte-identically with `levelx_pipeline_v1`, then the gate stops at the scene contract. The 24 exiD Interactive pilot rows are frozen (`runs/session_3/step4/pilot_interactive.json`, `tools/select_exid_pilot_v2.py`); the 8 Random rows (task-agnostic definition, option A) are not selected yet.
+The v2 admission check was made dataset-aware first (`src/geotransfer_gap/scene_source.py`; inD gate checks and tiers are identical before and after on 6 re-gated scenes). The 12 frozen B1 primaries were re-converted with `levelx_pipeline_v1`; all 12 binaries are byte-identical to the frozen B1 conversions.
+
+| Family | Rows | To human review (log_replay pass) | log_replay fail | Physical rejection |
+| --- | --- | --- | --- | --- |
+| site0_mapped_control | 4 | 3 | 1 (births_and_exits) | 0 |
+| mapped_entry | 5 | 3 | 1 (expert_counterfactual_lifecycle) | 1 |
+| mapped_circulation | 1 | 1 | 0 | 0 |
+| mapped_exit | 1 | 0 | 0 | 1 |
+| vru_crosswalk_transit_copresence | 1 | 1 | 0 | 0 |
+
+Both physical rejections are `source_ego_box_boundary_contact`. reactive_smart passes 1 of 12. rounD rows have no arm yet, so they are not counted toward 100 + 100.
+
+## Step 4: exiD v2 pilot (`runs/levelx_v2_batches/s3_step4_exid_pilot`)
+
+24 Interactive100 rows from the v6 census (`tools/select_exid_pilot_v2.py`: 12 following, 4 lane change, 4 entry, 4 exit; seeded, L1) and 8 task-agnostic Random100 rows (`tools/select_exid_random_v2.py`, Iñigo's option A: SHA-ranked vehicle units out of 66,940, census source gates without a task family, L1; the first 8 units examined gave 8 rows, from sites 1 and 4). Goal profile `highway_v1` is recorded on every row for planner runs; admission does not use it.
+
+| Arm | Rows | To human review (log_replay pass) | log_replay fail | Physical / geometry rejection |
+| --- | --- | --- | --- | --- |
+| Interactive100 | 24 | 23 | 1 (lane change; expert_counterfactual_lifecycle) | 0 / 0 |
+| Random100 | 8 | 7 | 1 (expert_counterfactual_lifecycle) | 0 / 0 |
+
+reactive_smart passes 5 of 32. The exiD log-replay yield (30/32) is much higher than inD's; exiD has no pedestrians and few overlapping boxes, which removes the main inD rejection causes. It rests on 32 scenes from 7 sites.
+
+## Totals with exiD (ledger `runs/session_3/ledger_v2.jsonl`)
+
+| Arm | Counted | Awaiting human review (inD + exiD) | Gap to 100 |
+| --- | --- | --- | --- |
+| Interactive100 | 8 | 117 + 23 = 140 | 92 |
+| Random100 | 8 | 111 + 7 = 118 | 92 |
+
+Plus 8 rounD rows awaiting review with no arm.
+
+## Not run (remaining)
+
+- Planner runs with the `highway_v1` goal profile on exiD.
+- A rounD arm rule (which rounD rows count as Interactive100 or Random100) has not been decided.
