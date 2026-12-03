@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Build the v2 scene ledger and tally numbers under runs/session_2/ (read-only on every input).
+"""Build the v2 scene ledger and tally numbers (read-only on every input).
 
-    GEOTRANSFER_PROJECT=<repo> PYTHONPATH=src python tools/build_ledger_v2.py
+    GEOTRANSFER_PROJECT=<repo> PYTHONPATH=src python tools/build_ledger_v2.py [--out-dir runs/session_3]
 
-Writes ``runs/session_2/ledger_v2.jsonl`` and ``runs/session_2/tally_v2.json``. Re-run it as human
-reviews arrive in ``configs/reviews_human_v1/``; the tally records each review file's SHA-256.
+Writes ``ledger_v2.jsonl`` and ``tally_v2.json`` to ``--out-dir`` (default ``runs/session_3``; the
+Session 2 snapshot in ``runs/session_2`` is kept). Prospective inD rows come from every v2 batch
+ledger ``runs/ind_v2_batches/*/batch_ledger.json`` (or the ``--batch-ledger`` files given), in
+name order. Re-run it as human reviews arrive in ``configs/reviews_human_v1/``; the tally records
+each review file's SHA-256.
 """
 
 from __future__ import annotations
@@ -132,11 +135,15 @@ def queries() -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--project", default=os.environ.get("GEOTRANSFER_PROJECT"), help="repo root (default $GEOTRANSFER_PROJECT)")
+    ap.add_argument("--out-dir", default="runs/session_3", help="output folder relative to the repo root")
+    ap.add_argument("--batch-ledger", action="append", type=Path, help="v2 batch ledger(s); default all under runs/ind_v2_batches/")
     args = ap.parse_args(argv)
     if not args.project:
         ap.error("set --project or GEOTRANSFER_PROJECT")
     root = Path(args.project).resolve()
-    out_dir = root / "runs" / "session_2"
+    out_dir = root / args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    batch_paths = args.batch_ledger or sorted((root / "runs" / "ind_v2_batches").glob("*/batch_ledger.json"))
 
     docs, shas = {}, {}
     for key, rel in INPUTS.items():
@@ -156,9 +163,21 @@ def main(argv=None) -> int:
         rejudge[c["candidate_id"]] = (json.loads(data), sha256_bytes(data))
     ped_a = {r["candidate_id"]: r for r in docs["ped_a_rows"]}
     identities = {c["candidate_id"]: c["source_window_identity_sha256"] for c in candidates}
+    prospective, batches = [], {}
+    for path in batch_paths:
+        data = Path(path).read_bytes()
+        ledger = json.loads(data)
+        rel = str(Path(path).resolve().relative_to(root))
+        batches[rel] = {"sha256": sha256_bytes(data), "results": len(ledger["results"]), "protocol": ledger.get("protocol")}
+        if ledger.get("protocol") != "german_ind_batch_admission_v2":
+            raise SystemExit(f"{rel}: not a v2 batch ledger ({ledger.get('protocol')!r})")
+        for row in L.prospective_ind_rows(ledger["results"], Path(path).parent.name, batches[rel]["sha256"]):
+            if identities.setdefault(row["scene_id"], row["identity_sha256"]) != row["identity_sha256"]:
+                raise SystemExit(f"{row['scene_id']}: identity differs between inputs")
+            prospective.append(row)
     reviews, ignored, review_files = load_reviews(root, identities)
 
-    rows = L.ind_rows(candidates, docs["independence_baseline_rows"]["rows"], rejudge, ped_a, reviews)
+    rows = L.ind_rows(candidates, docs["independence_baseline_rows"]["rows"], rejudge, ped_a, reviews, prospective)
     rows += L.exid_rows(docs["exid_pool"]["rows"])
     rb = docs["round_batches"]
     rows += L.round_rows(rb["primaries"], rb["independent_reserve_order"], rb["selection"]["namespace"])
@@ -175,14 +194,17 @@ def main(argv=None) -> int:
         "schema": "geotransfer_ledger_tally_v2",
         "protocol_version": "v2",
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "ledger": {"path": "runs/session_2/ledger_v2.jsonl", "rows": len(rows),
+        "batch_ledgers": batches,
+        "ledger": {"path": str(ledger_path.relative_to(root)), "rows": len(rows),
                    "sha256": sha256_bytes(ledger_path.read_bytes())},
         "input_sha256": shas,
         "review_files_sha256": {f: s for f, s in review_files},
         "reviews_used": [{"file": v["file"], "sha256": v["sha256"], "decision": v["decision"]} for v in reviews.values()],
         "reviews_ignored": ignored,
         "notes": [
-            "retrospective: every counted row is a v1 primary re-judged under v2; prospective rows do not exist yet (0).",
+            "retrospective rows are v1 primaries re-judged under v2 from saved evidence; prospective rows come from v2 batch "
+            "runs (runs/ind_v2_batches/). A v1 primary re-gated in a v2 batch is one prospective row that replaces its "
+            "retrospective row in place (field supersedes_retrospective).",
             "rate_c: end-to-end 'countable if accepted' = automated gates allow counting = status counted, "
             "awaiting_human_review, human_rejected or independence_excluded; rate_c_literal restricts to counted or awaiting "
             "and drops human_rejected rows as reviews arrive.",

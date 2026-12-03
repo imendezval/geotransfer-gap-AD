@@ -149,3 +149,33 @@ def test_evaluate_queries_is_restricted():
     assert L.project(100, None, {"estimate": 1, "ci_low": 1, "ci_high": 1}) is None
     got = L.project(100, {"estimate": 0.5, "ci_low": 0.4, "ci_high": 0.6}, {"estimate": 0.9, "ci_low": 0.8, "ci_high": 1.0})
     assert got == pytest.approx({"point": 45.0, "low": 32.0, "high": 60.0})
+
+
+def batch_result(cid, idx, status, log=None, react=None, physical="review", reasons=(), sha=None):
+    r = {"candidate_id": cid, "queue_index": idx, "status": status, "root": f"/x/{cid}",
+         "frozen_row": {"arm": "Interactive100", "recording": 3, "location": 2, "ego_track_id": 10 + idx,
+                        "first_frame": 100 * idx, "last_frame": 100 * idx + 225, "actor": None,
+                        "moving_track_ids": [10 + idx], "source_window_identity_sha256": sha or f"sha-{cid}"},
+         "source_preflight": {"physical": {"physical_v2_status": physical}}}
+    if log:
+        r.update(log_replay_tier=log, reactive_smart_tier=react,
+                 admission_v2={"failing": {"log_replay": ["births_and_exits"] if log == "fail" else []}})
+    if reasons:
+        r["reasons"] = list(reasons)
+    return r
+
+
+def test_prospective_rows_from_v2_batch_statuses():
+    rows = L.prospective_ind_rows([
+        batch_result("a", 0, "awaiting_human_review", "review_pending", "fail"),
+        batch_result("b", 1, "log_replay_rejection", "fail", "fail"),
+        batch_result("c", 2, "source_physical_rejection", physical="rejected", reasons=["rejected_near_ego"]),
+        batch_result("d", 3, "transient_error"),
+    ], "s3", "ledger-sha")
+    for r in rows:
+        r["_tentative"], r["_tentative_reason"] = L.classify(r)
+    assert [r["_tentative"] for r in rows] == ["awaiting_human_review", "rejected_log_replay", "rejected_physical", "gate_not_run"]
+    assert rows[1]["log_replay_failing_checks"] == ["births_and_exits"]
+    assert rows[2]["physical_blocking_reasons"] == ["rejected_near_ego"]
+    assert "transient_error" in rows[3]["_tentative_reason"]
+    assert all(r["retrospective"] is False and r["batch_label"] == "s3" for r in rows)

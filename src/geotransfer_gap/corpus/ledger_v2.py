@@ -82,6 +82,8 @@ def classify(row: Mapping) -> tuple[str, str]:
     if row["physical_v2_status"] == "rejected":
         return "rejected_physical", "physical v2 blocking reasons: " + ", ".join(row["physical_blocking_reasons"])
     if tiers["log_replay"] == "not_run" and tiers["reactive_smart"] == "not_run":
+        if row.get("batch_status"):
+            return "gate_not_run", f"v2 batch row not gated (batch status {row['batch_status']}); re-run the batch"
         return "gate_not_run", "no v1 gate output; source screen is now clear or review under v2, needs a gate run"
     if tiers["log_replay"] == "not_run":
         raise ValueError(f"{row['scene_id']}: log_replay not_run but reactive_smart {tiers['reactive_smart']}")
@@ -172,8 +174,13 @@ def _common(**kw) -> dict:
 
 
 def ind_rows(candidates: Sequence[Mapping], baseline_rows: Sequence[Mapping], rejudge: Mapping[str, tuple[Mapping, str]],
-             ped_a: Mapping[str, Mapping], reviews: Mapping[str, Mapping]) -> list[dict]:
+             ped_a: Mapping[str, Mapping], reviews: Mapping[str, Mapping],
+             prospective: Sequence[dict] = ()) -> list[dict]:
     """Build the 200 retrospective inD rows in v1 order and run the status rules (independence last).
+
+    ``prospective`` rows (``prospective_ind_rows``) come from v2 batch runs. One with the scene_id of a
+    retrospective row replaces it in place (a v1 primary re-gated under v2, keeping its v1 fields);
+    the others follow in the given order. Independence is then settled over the whole sequence.
 
     ``rejudge`` maps candidate_id to (admission_v2 document, its sha256); ``ped_a`` maps candidate_id to
     the dry-run row; ``reviews`` is the output of ``index_reviews``. Every primary must join to its
@@ -218,10 +225,65 @@ def ind_rows(candidates: Sequence[Mapping], baseline_rows: Sequence[Mapping], re
             v2_status=None, v2_status_reason=None, counted=False,
         )
         row["human_review"] = dict(reviews[cid]) if cid in reviews else None
-        row["_tentative"], row["_tentative_reason"] = classify(row)
         rows.append(row)
+    position = {r["scene_id"]: i for i, r in enumerate(rows)}
+    seen = set()
+    for p in prospective:
+        sid = p["scene_id"]
+        if sid in seen:
+            raise ValueError(f"{sid}: two prospective rows for one scene")
+        seen.add(sid)
+        p = dict(p)
+        p["human_review"] = dict(reviews[sid]) if sid in reviews else None
+        if sid in position:
+            old = rows[position[sid]]
+            if old["identity_sha256"] != p["identity_sha256"]:
+                raise ValueError(f"{sid}: prospective identity differs from the v1 row")
+            for key in ("family", "v1_primary_status", "v1_batch_number", "v1_queue_index"):
+                p[key] = old.get(key)
+            p["supersedes_retrospective"] = {"v2_status_inputs": "retrospective re-judge", "rejudge_file": old.get("rejudge_file")}
+            rows[position[sid]] = p
+        else:
+            rows.append(p)
+    for row in rows:
+        row["_tentative"], row["_tentative_reason"] = classify(row)
     apply_independence(rows)
     return rows
+
+
+def prospective_ind_rows(results: Sequence[Mapping], label: str, ledger_sha256: str) -> list[dict]:
+    """Ledger rows from a v2 batch runner ledger (``run_german_200_batch``), in queue order."""
+    out = []
+    for r in sorted(results, key=lambda r: int(r["queue_index"])):
+        f = r["frozen_row"]
+        status = r.get("status")
+        physical = (r.get("source_preflight") or {}).get("physical") or {}
+        physical_status = physical.get("physical_v2_status") or "not_run"
+        if status == "source_physical_rejection":
+            physical_status = "rejected"
+        log_tier = r.get("log_replay_tier") or "not_run"
+        react_tier = r.get("reactive_smart_tier") or "not_run"
+        failing = ((r.get("admission_v2") or {}).get("failing") or {}).get("log_replay") or []
+        actor = f.get("actor")
+        row = _common(
+            scene_id=r["candidate_id"], dataset="inD", arm=f["arm"], family=None, recording=int(f["recording"]),
+            location_or_site=f.get("location"), ego_track_id=int(f["ego_track_id"]), first_frame=int(f["first_frame"]),
+            last_frame=int(f["last_frame"]), interaction_actor_ids=[] if actor is None else [int(actor)],
+            moving_track_ids=[int(t) for t in f.get("moving_track_ids", [])], identity_sha256=f["source_window_identity_sha256"],
+            identity_namespace="ind_german_200_v1:source_window_identity_sha256", retrospective=False,
+            tiers={"log_replay": log_tier, "reactive_smart": react_tier},
+            physical_v2_status=physical_status,
+            physical_blocking_reasons=list(r.get("reasons") or []) if status == "source_physical_rejection" else [],
+            geometry_status="rejected" if status == "source_geometry_rejection" else ("pass" if physical_status != "not_run" else "not_run"),
+            geometry_reasons=list(r.get("reasons") or []) if status == "source_geometry_rejection" else [],
+            log_replay_failing_checks=list(failing) if log_tier == "fail" else [],
+            v1_primary_status=None, v1_batch_number=None, v1_queue_index=None,
+            batch_label=label, batch_queue_index=int(r["queue_index"]), batch_status=status,
+            batch_ledger_sha256=ledger_sha256, scene_root=r.get("root"),
+            v2_status=None, v2_status_reason=None, counted=False,
+        )
+        out.append(row)
+    return out
 
 
 def _supply(**kw) -> dict:
