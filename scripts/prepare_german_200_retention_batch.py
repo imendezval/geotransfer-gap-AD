@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the exact next German-200 retention queue from canonical history."""
+"""Prepare the exact next German-200 retention queue from canonical history (frozen v1; refused in this checkout, see ``main``)."""
 
 from __future__ import annotations
 
@@ -239,8 +239,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-dir", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
-    args = parser.parse_args()
-    print(json.dumps(prepare(args.plan_dir, args.output_root), indent=2, sort_keys=True))
+    parser.parse_args()
+    # German-200 v1 retention is frozen; preparing a v1 queue against the v2 runner would
+    # mix conventions (v2 batch owners, v2 gate), so it is refused in this checkout.
+    raise SystemExit(f"prepare_german_200_retention_batch is German-200 v1 only. {runner.V1_REFUSAL}")
 
 
 if __name__ == "__main__":

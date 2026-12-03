@@ -25,11 +25,13 @@ def candidate_root(tmp_path: Path, *, technical: bool = False, review_assets: bo
         "testing/map_semantics_audit.json",
         "testing/rule_applicability_audit.json",
         "testing/physical_source_audit.json",
+        "testing/physical_source_audit_v2.json",
     ):
         write(root / name)
     if technical:
         for name in (
             "testing/admission_hybrid_startup.json",
+            "testing/admission_v2.json",
             "testing/interaction_fidelity_audit_hybrid_startup.json",
         ):
             write(root / name)
@@ -57,11 +59,11 @@ def test_source_rejections_reuse_only_with_current_preflight_outputs(tmp_path, s
     assert not batch.reusable(result, fingerprint)
 
 
-def test_review_blocked_reuse_requires_gate_and_review_evidence(tmp_path):
+def test_awaiting_review_reuse_requires_v2_gate_and_review_evidence(tmp_path):
     root = candidate_root(tmp_path, technical=True, review_assets=True)
     fingerprint = {"global": {"tools": "current"}, "source": "current"}
     result = {
-        "status": "review_blocked",
+        "status": "awaiting_human_review",
         "root": str(root),
         "input_fingerprint": fingerprint,
         "output_tree_sha256": batch.output_tree_fingerprint(root),
@@ -69,6 +71,24 @@ def test_review_blocked_reuse_requires_gate_and_review_evidence(tmp_path):
 
     assert batch.reusable(result, fingerprint)
     (root / "testing/source_image_registration.json").unlink()
+    assert not batch.reusable(result, fingerprint)
+
+
+@pytest.mark.parametrize("status", ["review_blocked", "technical_rejection"])
+def test_v1_statuses_are_never_reused_by_the_v2_runner(tmp_path, status):
+    root = candidate_root(tmp_path, technical=True, review_assets=True)
+    fingerprint = {"global": "current"}
+    result = {"status": status, "root": str(root), "input_fingerprint": fingerprint,
+              "output_tree_sha256": batch.output_tree_fingerprint(root)}
+    assert not batch.reusable(result, fingerprint)
+
+
+def test_v1_physical_outputs_without_v2_audit_are_not_reused(tmp_path):
+    root = candidate_root(tmp_path)
+    (root / "testing/physical_source_audit_v2.json").unlink()
+    fingerprint = {"global": "current"}
+    result = {"status": "source_physical_rejection", "root": str(root), "input_fingerprint": fingerprint,
+              "output_tree_sha256": batch.output_tree_fingerprint(root)}
     assert not batch.reusable(result, fingerprint)
 
 
@@ -129,8 +149,8 @@ def test_finalizer_rejects_candidate_roots_outside_owned_namespace(tmp_path):
 def test_namespaced_output_root_and_nested_validation_queue_envelope(monkeypatch, tmp_path):
     project = tmp_path / "project"
     artifacts = project / "artifacts"
-    queue_path = artifacts / "german_200_v1" / "next_validation_queue.json"
-    output = artifacts / "german_200_v1_runs" / "batch_next"
+    queue_path = project / "runs" / "session_3" / "queue.json"
+    output = project / "runs" / "ind_v2_batches" / "batch_next"
     cfg = SimpleNamespace(artifacts=artifacts, project=project)
     monkeypatch.setattr(batch, "PROJECT_ROOT", project)
 
@@ -139,3 +159,8 @@ def test_namespaced_output_root_and_nested_validation_queue_envelope(monkeypatch
 
     with pytest.raises(ValueError, match="Output root"):
         batch.output_namespace(cfg, queue_path, project / "outside")
+    # The frozen v1 artifact trees are never a v2 output namespace.
+    with pytest.raises(ValueError, match="Output root"):
+        batch.output_namespace(cfg, queue_path, artifacts / "german_200_v1_runs" / "batch_next")
+    with pytest.raises(ValueError, match="--output-root is required"):
+        batch.output_namespace(cfg, queue_path, None)

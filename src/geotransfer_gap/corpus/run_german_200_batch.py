@@ -1,8 +1,15 @@
-"""Run a frozen source-candidate batch through conversion and technical admission.
+"""Run a frozen inD source-candidate batch through conversion and admission protocol v2.
 
 This runner preserves the input queue as-is. It records semantic applicability
-for human interpretation, while technical decisions come only from the current
-``validation.admit_scene`` gate. Outputs belong in a separate artifact namespace.
+for human interpretation, while admission decisions come only from the v2 gate
+(``validation.admit_scene --protocol v2``): the v2 physical audit with pedestrian
+option A, and the ``log_replay`` / ``reactive_smart`` tiers. Outputs belong in a
+named namespace under ``runs/ind_v2_batches/``.
+
+Protocol v1 (German-200 v1) is frozen. Its batches were produced by this runner
+and ``finalize_german_200_batch.py`` at commit ``ae314c4`` and are reproduced
+only from a checkout of that commit; this runner refuses v1 queues and
+namespaces instead of mixing conventions.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from geotransfer_gap.maps import lanelet as map_geometry
 from geotransfer_gap.provenance import converter_fingerprint
 from geotransfer_gap.sources.ind import load_tracks
 from geotransfer_gap.conversion.pipeline import ConversionConfig
+from geotransfer_gap.validation import admission_tiers_v2
 from geotransfer_gap.corpus.source_only_protocol import (
     source_window_identity,
     source_window_identity_sha256,
@@ -40,8 +48,16 @@ from geotransfer_gap.corpus.source_only_protocol import (
 )
 
 
-RUNNER_VERSION = 1
-PROTOCOL = "german_200_frozen_mixed_arm_v1"
+RUNNER_VERSION = 2
+PROTOCOL = "german_ind_batch_admission_v2"
+V1_PROTOCOL = "german_200_frozen_mixed_arm_v1"
+V1_REPRODUCTION_COMMIT = "ae314c4"
+V1_REFUSAL = (
+    "German-200 v1 is frozen; its batches are reproduced only from a checkout of commit "
+    f"{V1_REPRODUCTION_COMMIT}. This runner implements admission protocol v2."
+)
+QUEUE_PROTOCOL_FIELD = "admission_protocol"
+OUTPUT_PARENT = Path("runs/ind_v2_batches")
 CONVERSION_ARGS = (
     "--goal-sample",
     "85",
@@ -55,6 +71,7 @@ CONVERSION_ARGS = (
 PIPELINE_TOOLS = (
     "pilot_ind.py",
     "admit_scene.py",
+    "admission_tiers_v2.py",
     "audit_scene.py",
     "audit_map_semantics.py",
     "audit_rule_applicability.py",
@@ -96,9 +113,10 @@ def producer_path(name: str) -> Path:
     try:
         return tool_path(name)
     except KeyError:
-        local = PROJECT_ROOT / "src/geotransfer_gap/corpus" / name
-        if local.is_file():
-            return local
+        for package in ("corpus", "validation"):
+            local = PROJECT_ROOT / "src/geotransfer_gap" / package / name
+            if local.is_file():
+                return local
         raise
 
 
@@ -249,8 +267,9 @@ def independence_audit(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 old_index = prior_by_hash.get(conflict["source_window_identity_sha256"])
                 if old_index is None:
                     continue
-                problems[i].append(f"independence_conflict:{old_index}")
-                problems[old_index].append(f"independence_conflict:{i}")
+                # Protocol v2 (decision 2B): independence is judged per scene in the
+                # v2 ledger (levels L1-L3), not by deferring rows at gate time. The
+                # v1 D3 conflict is still logged here for the ledger to read.
                 conflict_rows.append({
                     "recording": recording,
                     "rows": [old_index, i],
@@ -260,6 +279,7 @@ def independence_audit(rows: list[dict[str, Any]]) -> dict[str, Any]:
             prior.append((i, row))
     return {
         "passed": not any(problems.values()),
+        "rule": "v2: only duplicate or invalid source windows defer a row; D3 window/track conflicts are logged for the v2 ledger",
         "row_count": len(rows),
         "unique_source_windows": len(identity_seen),
         "independence_conflicts": conflict_rows,
@@ -303,11 +323,11 @@ def configuration_fingerprint(cfg, output_root: Path) -> dict[str, Any]:
 
 def build_global_fingerprint(cfg, output_root: Path, support: dict[str, Any], runtime_sha: str) -> dict[str, Any]:
     registry_path = PROJECT_ROOT / "src/geotransfer_gap/tool_registry.json"
-    finalizer_path = PROJECT_ROOT / "src/geotransfer_gap/corpus/finalize_german_200_batch.py"
     return {
         "runner_version": RUNNER_VERSION,
+        "protocol": PROTOCOL,
+        "admission_protocol_sha256": admission_tiers_v2.load_protocol()[1],
         "runner_sha256": sha(Path(__file__)),
-        "finalizer_sha256": sha(finalizer_path),
         "tool_sha256": {name: sha(producer_path(name)) for name in PIPELINE_TOOLS},
         "tool_registry_sha256": sha(registry_path),
         "converter_fingerprint": converter_fingerprint(),
@@ -325,16 +345,18 @@ def build_global_fingerprint(cfg, output_root: Path, support: dict[str, Any], ru
 
 
 def output_namespace(cfg, queue_path: Path, requested: Path | None) -> Path:
-    default = (cfg.artifacts / "german_200_v1_workstream_b").resolve()
-    root = (requested or default).resolve()
-    runs_root = (cfg.artifacts / "german_200_v1_runs").resolve()
-    allowed = root == default or (
+    """A named child of ``runs/ind_v2_batches/``; never the frozen v1 artifact trees."""
+    runs_root = (PROJECT_ROOT / OUTPUT_PARENT).resolve()
+    if requested is None:
+        raise ValueError(f"--output-root is required: a new named child of {runs_root}")
+    root = requested.resolve()
+    allowed = (
         root.is_relative_to(runs_root)
         and root != runs_root
         and len(root.relative_to(runs_root).parts) == 1
     )
     if not allowed:
-        raise ValueError(f"Output root must be the pilot namespace or a named child of {runs_root}")
+        raise ValueError(f"Output root must be a named child of {runs_root}")
     if root == queue_path.parent or root.is_relative_to(queue_path.parent) or queue_path.is_relative_to(root):
         raise ValueError("Output root overlaps the frozen queue artifact tree")
     if not root.is_relative_to(PROJECT_ROOT):
@@ -352,26 +374,15 @@ def batch_owner(queue_path: Path, queue_sha: str, output_root: Path) -> dict[str
     }
 
 
-def retention_output_has_finalizer_receipt(output_root: Path, queue_path: Path, queue: dict) -> bool:
-    """Keep a completed/pending append-only batch out of the runner's persistence path."""
-    if not isinstance(queue.get("batch_number"), int) or queue["batch_number"] < 3:
-        return False
-    if (output_root / "retention_pending.json").is_file():
-        return True
-    from geotransfer_gap.corpus import finalize_german_200_batch as finalizer
+def require_v2_queue(queue: dict[str, Any]) -> None:
+    """Refuse v1 (German-200) queues: a v2 queue declares ``admission_protocol: "v2"``."""
+    if queue.get(QUEUE_PROTOCOL_FIELD) != "v2":
+        raise ValueError(f"Queue does not declare {QUEUE_PROTOCOL_FIELD}: v2. {V1_REFUSAL}")
 
-    records, _ = finalizer.read_retention_history()
-    finalizer.verify_retention_roots(records, sys.modules[__name__])
-    finalizer.check_history_tip(records, allow_one_behind=True)
-    relative_queue = str(queue_path.resolve().relative_to(PROJECT_ROOT.resolve()))
-    return any(
-        record.get("batch_number", 0) >= 3
-        and (
-            record.get("queue_path") == relative_queue
-            or record.get("output_root") == str(output_root.resolve())
-        )
-        for record in records
-    )
+
+def require_v2_owner(owner: dict[str, Any]) -> None:
+    if owner.get("protocol") == V1_PROTOCOL:
+        raise ValueError(f"Output namespace is owned by a v1 batch. {V1_REFUSAL}")
 
 
 def validate_existing_ledger(ledger: dict[str, Any], rows: list[dict[str, Any]], queue_sha: str, support: dict[str, Any], global_fp: dict[str, Any]) -> None:
@@ -553,6 +564,8 @@ def output_tree_fingerprint(root: Path) -> dict[str, str]:
         "testing/map_semantics_audit.json",
         "testing/rule_applicability_audit.json",
         "testing/physical_source_audit.json",
+        "testing/physical_source_audit_v2.json",
+        "testing/admission_v2.json",
         "testing/interaction_fidelity_audit_hybrid_startup.json",
         "testing/evaluation_contract_expert.json",
         "testing/evaluation_contract_idm.json",
@@ -584,10 +597,9 @@ def reusable(previous: dict[str, Any], fingerprint: dict[str, Any]) -> bool:
     status = previous.get("status")
     conclusive = {
         "awaiting_human_review",
-        "technical_rejection",
+        "log_replay_rejection",
         "source_geometry_rejection",
         "source_physical_rejection",
-        "review_blocked",
     }
     if status not in conclusive:
         return False
@@ -603,13 +615,15 @@ def reusable(previous: dict[str, Any], fingerprint: dict[str, Any]) -> bool:
         "testing/map_semantics_audit.json",
         "testing/rule_applicability_audit.json",
         "testing/physical_source_audit.json",
+        "testing/physical_source_audit_v2.json",
     }
-    if status in {"technical_rejection", "awaiting_human_review", "review_blocked"}:
+    if status in {"log_replay_rejection", "awaiting_human_review"}:
         required.update({
             "testing/admission_hybrid_startup.json",
+            "testing/admission_v2.json",
             "testing/interaction_fidelity_audit_hybrid_startup.json",
         })
-    if status in {"awaiting_human_review", "review_blocked"}:
+    if status == "awaiting_human_review":
         required.update({"testing/source_image_registration.json", "testing/rule_review_montage.png"})
     return (
         bool(tree)
@@ -823,43 +837,41 @@ def run_command(script: str, root: Path, env: dict[str, str], extra: tuple[str, 
     return proc
 
 
+PREFLIGHT_COMMANDS = (
+    (("audit_scene.py",), ("map_audit.json",)),
+    (("audit_map_semantics.py",), ("map_semantics_audit.json",)),
+    (("audit_rule_applicability.py",), ("rule_applicability_audit.json",)),
+    (("audit_physical_source.py", "--protocol", "v2"), ("physical_source_audit.json", "physical_source_audit_v2.json")),
+)
+
+
 def current_source_preflight(root: Path, env: dict[str, str]) -> dict[str, Any]:
-    """Run the existing cheap source checks before the expensive full gate."""
-    scripts = (
-        "audit_scene.py",
-        "audit_map_semantics.py",
-        "audit_rule_applicability.py",
-        "audit_physical_source.py",
-    )
+    """Run the cheap source checks (v2 physical audit with pedestrian option A) before the full gate."""
     commands = {}
-    for script in scripts:
-        proc = run_command(script, root, env)
-        commands[script] = {"returncode": proc.returncode, "stderr": (proc.stderr or "")[-1200:]}
-        expected = {
-            "audit_scene.py": "map_audit.json",
-            "audit_map_semantics.py": "map_semantics_audit.json",
-            "audit_rule_applicability.py": "rule_applicability_audit.json",
-            "audit_physical_source.py": "physical_source_audit.json",
-        }[script]
-        if proc.returncode or not (root / "testing" / expected).is_file():
-            return {"status": "transient_error", "failed_stage": script, "commands": commands}
+    for command, expected in PREFLIGHT_COMMANDS:
+        script, extra = command[0], command[1:]
+        proc = run_command(script, root, env, extra)
+        commands[" ".join(command)] = {"returncode": proc.returncode, "stderr": (proc.stderr or "")[-1200:]}
+        if proc.returncode or not all((root / "testing" / name).is_file() for name in expected):
+            return {"status": "transient_error", "failed_stage": " ".join(command), "commands": commands}
 
     testing = root / "testing"
     geometry = json.loads((testing / "map_audit.json").read_text())
     physical = json.loads((testing / "physical_source_audit.json").read_text())
-    validation = json.loads((testing / "validation.json").read_text())
-    ego_id = str(validation.get("ego_track", validation.get("ego_track_id")))
+    physical_v2 = json.loads((testing / "physical_source_audit_v2.json").read_text())
+    if physical_v2.get("protocol_version") != "v2":
+        return {"status": "transient_error", "failed_stage": "physical_source_audit_v2.json protocol_version", "commands": commands}
     overlaps = physical.get("source_box_actor_overlap_details", {})
     structural_reasons = []
     if geometry.get("ego_samples_outside_lanelet_polygons"):
         structural_reasons.append("ego_samples_outside_lanelet_polygons")
     if not geometry.get("occupied_start_to_occupied_goal_reachable"):
         structural_reasons.append("occupied_start_to_occupied_goal_unreachable")
-    physical_reasons = []
-    if ego_id in physical.get("source_box_boundary_contacts", {}):
-        physical_reasons.append("source_ego_box_boundary_contact")
-    if any(not item.get("reviewable_annotation_overlap") for item in overlaps.values()):
-        physical_reasons.append("unreviewable_source_box_overlap")
+    # Protocol v2 physical verdict (pedestrian option A): reasons come only from the
+    # v2 audit, never from the v1 reviewable-overlap rule.
+    physical_reasons = list(physical_v2.get("blocking_reasons", []))
+    if physical_v2.get("physical_v2_status") == "rejected" and not physical_reasons:
+        raise ValueError(f"{root}: v2 physical audit rejected without a blocking reason")
     return {
         "status": "source_screened",
         "commands": commands,
@@ -869,15 +881,117 @@ def current_source_preflight(root: Path, env: dict[str, str]) -> dict[str, Any]:
             "map_audit_sha256": sha(testing / "map_audit.json"),
         },
         "physical": {
-            "ego_boundary_contact": ego_id in physical.get("source_box_boundary_contacts", {}),
+            "protocol_version": "v2",
+            "physical_v2_status": physical_v2.get("physical_v2_status"),
+            "blocking_reasons": physical_reasons,
+            "pair_classes": physical_v2.get("pair_classes", {}),
             "overlap_pair_count": len(overlaps),
-            "unreviewable_overlap_count": sum(not item.get("reviewable_annotation_overlap") for item in overlaps.values()),
             "physical_audit_sha256": sha(testing / "physical_source_audit.json"),
+            "physical_audit_v2_sha256": sha(testing / "physical_source_audit_v2.json"),
         },
         "structural_reasons": structural_reasons,
         "physical_reasons": physical_reasons,
         "semantic_applicability": semantic_annotation(root),
     }
+
+
+STRUCTURED_FAILURE_REPORTS = {
+    "validate_spawn.py": "spawn_evaluation_validation.json",
+    "validate_replay.py": "replay_validation.json",
+    "validate_parked.py": "parked_evaluation_validation.json",
+    "probe_repeat_reset.py": "reset_evaluation_probe.json",
+    "probe_eval_replay.py": "evaluation_replay_probe.json",
+}
+
+
+def structured_command_failures(root: Path, errors: dict[str, Any]) -> list[dict[str, Any]]:
+    """Gate commands that exited nonzero after writing a deterministic candidate-failure report.
+
+    ``errors`` maps a command line (or bare script name) to its error text. Such a
+    failure is a property of the scene, not a transient crash, so the row is judged,
+    not retried. Shared with the frozen v1 finalizer, which applied the same test.
+    """
+    matches = []
+    for command, detail in errors.items():
+        stage = str(command).split()[0] if str(command).split() else str(command)
+        name = STRUCTURED_FAILURE_REPORTS.get(stage)
+        path = root / "testing" / name if name else None
+        if path is None or not path.is_file():
+            continue
+        try:
+            report = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        deterministic = report.get("passed") is False
+        if name == "spawn_evaluation_validation.json":
+            deterministic = deterministic or any(
+                mode.get("birth_passed") is False for mode in report.get("modes", {}).values()
+            )
+        if name == "replay_validation.json":
+            deterministic = deterministic or bool(report.get("failures"))
+        if name == "parked_evaluation_validation.json":
+            deterministic = deterministic or bool(report.get("exclusion_reasons"))
+        if deterministic:
+            matches.append({
+                "stage": stage,
+                "command": str(command),
+                "report": str(path.resolve()),
+                "report_sha256": sha(path),
+                "detail_excerpt": str(detail)[-1000:],
+            })
+    return matches
+
+
+def apply_v2_gate(root: Path, gate: dict[str, Any], admission_v2: dict[str, Any], returncode: int | None) -> dict[str, Any]:
+    """Row status from the v2 gate output; ``log_replay`` decides (protocol v2, decision 1A).
+
+    pass or review_pending -> awaiting_human_review (review_pending rows need the human
+    overlap review, which the review sheet collects); fail -> log_replay_rejection,
+    unless the only reason is a gate command that crashed without a structured
+    failure report, which is transient and re-run on resume.
+    """
+    tiers = admission_v2["tiers"]
+    records = admission_v2["tier_checks"]
+    log_failing = list(records["log_replay"].get("failing", []))
+    update: dict[str, Any] = {
+        "technical_admission": {
+            "technical_admitted": bool(gate.get("technical_admitted")),
+            "research_admitted": bool(gate.get("research_admitted")),
+            "exclusion_reasons": gate.get("exclusion_reasons", []),
+            "gate_returncode": returncode,
+        },
+        "admission_v2": {
+            "protocol_version": admission_v2.get("protocol_version"),
+            "protocol_sha256": admission_v2.get("protocol_sha256"),
+            "tiers": tiers,
+            "failing": {tier: list(record.get("failing", [])) for tier, record in records.items()},
+            "refresh_errors_by_command": sorted(admission_v2.get("refresh_errors_by_command", {})),
+        },
+        "log_replay_tier": tiers["log_replay"],
+        "reactive_smart_tier": tiers["reactive_smart"],
+    }
+    if admission_v2.get("protocol_version") != "v2":
+        update.update(status="transient_error", stage="technical_gate", reasons=["admission_v2.json is not protocol v2"])
+        return update
+    if tiers["log_replay"] in ("pass", "review_pending"):
+        update["status"] = "awaiting_human_review"
+        return update
+    if tiers["log_replay"] != "fail":
+        update.update(status="transient_error", stage="technical_gate", reasons=[f"log_replay={tiers['log_replay']}"])
+        return update
+    counted = (records["log_replay"].get("refresh_commands") or {})
+    counted = counted.get("counted_errors", []) if isinstance(counted, dict) else []
+    if "refresh_commands" in log_failing and counted:
+        errors = {cmd: admission_v2.get("refresh_errors_by_command", {}).get(cmd, "") for cmd in counted}
+        structured = structured_command_failures(root, errors)
+        unresolved = sorted(set(counted) - {m["command"] for m in structured})
+        if unresolved:
+            update.update(status="transient_error", stage="technical_gate_refresh", reasons=unresolved)
+            return update
+        update["structured_failure_reports"] = structured
+    update["status"] = "log_replay_rejection"
+    update["reasons"] = log_failing
+    return update
 
 
 def process_row(index: int, row: dict[str, Any], row_problems: list[str], root: Path, env: dict[str, str], fingerprint: dict[str, Any]) -> dict[str, Any]:
@@ -953,27 +1067,25 @@ def process_row(index: int, row: dict[str, Any], row_problems: list[str], root: 
         result["completed_utc"] = datetime.now(timezone.utc).isoformat()
         return result
 
-    admission = run_command("admit_scene.py", root, env, ("--traffic-protocol", "hybrid_startup"))
+    admission = run_command("admit_scene.py", root, env, ("--protocol", "v2"))
     gate_path = root / "testing/admission_hybrid_startup.json"
-    if not gate_path.is_file():
-        result.update(status="transient_error", stage="technical_gate", returncode=admission.returncode, error=(admission.stderr or admission.stdout)[-1800:])
+    v2_path = root / "testing/admission_v2.json"
+    try:
+        gate = json.loads(gate_path.read_text())
+        admission_v2 = json.loads(v2_path.read_text())
+        tiers = admission_v2["tiers"]
+        tier_checks = admission_v2["tier_checks"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result.update(status="transient_error", stage="technical_gate", returncode=admission.returncode,
+                      error=f"{type(error).__name__}: {error}; {(admission.stderr or admission.stdout)[-1500:]}")
         result["semantic_applicability"] = semantic_annotation(root)
         result["completed_utc"] = datetime.now(timezone.utc).isoformat()
         return result
-    gate = json.loads(gate_path.read_text())
-    result["technical_admission"] = {
-        "technical_admitted": bool(gate.get("technical_admitted")),
-        "research_admitted": bool(gate.get("research_admitted")),
-        "exclusion_reasons": gate.get("exclusion_reasons", []),
-        "gate_sha256": sha(gate_path),
-        "refresh_commands_passed": bool(gate.get("checks", {}).get("refresh_commands")),
-        "gate_returncode": admission.returncode,
-    }
+    result.update(apply_v2_gate(root, gate, admission_v2, admission.returncode))
+    result["technical_admission"]["gate_sha256"] = sha(gate_path)
+    result["admission_v2"]["sha256"] = sha(v2_path)
     result["semantic_applicability"] = semantic_annotation(root)
-    if not gate.get("checks", {}).get("refresh_commands"):
-        result.update(status="transient_error", stage="technical_gate_refresh", reasons=gate.get("details", {}).get("refresh_commands", []))
-    elif gate.get("technical_admitted"):
-        result["status"] = "awaiting_human_review"
+    if result["status"] == "awaiting_human_review":
         interaction_path = root / "testing/interaction_fidelity_audit_hybrid_startup.json"
         if interaction_path.is_file():
             interaction = json.loads(interaction_path.read_text())
@@ -998,16 +1110,14 @@ def process_row(index: int, row: dict[str, Any], row_problems: list[str], root: 
         result["review_assets"] = rendered
         result["manual_review_status"] = "pending"
         result["manual_review_created"] = False
-    else:
-        result["status"] = "technical_rejection"
     result["completed_utc"] = datetime.now(timezone.utc).isoformat()
     return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--queue", type=Path, required=True, help="Immutable frozen JSON batch")
-    parser.add_argument("--output-root", type=Path, help="New, isolated artifact namespace")
+    parser.add_argument("--queue", type=Path, required=True, help='Immutable frozen JSON batch declaring "admission_protocol": "v2"')
+    parser.add_argument("--output-root", type=Path, required=True, help="New named child of runs/ind_v2_batches/")
     parser.add_argument("--lane-oracle", type=Path, required=True, help="Fresh native source lane-change oracle")
     parser.add_argument("--us-parity", type=Path, help="Current pinned US hybrid mechanics report")
     parser.add_argument("--workers", type=int, default=2)
@@ -1020,17 +1130,17 @@ def main() -> None:
     queue_path = args.queue.resolve()
     if not queue_path.is_file():
         raise FileNotFoundError(queue_path)
-    output_root = output_namespace(cfg, queue_path, args.output_root)
     frozen = json.loads(queue_path.read_text())
+    require_v2_queue(frozen)
+    output_root = output_namespace(cfg, queue_path, args.output_root)
     rows = get_rows(frozen)
     queue_hash = sha(queue_path)
-    if retention_output_has_finalizer_receipt(output_root, queue_path, frozen):
-        raise ValueError("This batch has a durable pending/finalized retention receipt; use the finalizer's read-only resume path")
     owner_path = output_root / "batch_owner.json"
     owner = batch_owner(queue_path, queue_hash, output_root)
     owner_exists = owner_path.is_file()
     if owner_path.is_file():
         existing_owner = json.loads(owner_path.read_text())
+        require_v2_owner(existing_owner)
         if existing_owner != owner:
             raise ValueError("Output namespace is owned by another frozen batch; refusing to resume or overwrite it")
     elif output_root.exists() and any(output_root.iterdir()):
@@ -1098,8 +1208,9 @@ def main() -> None:
     def persist() -> None:
         out_rows = [results[i] for i in sorted(results)]
         atomic_json(ledger_path, {
-            "schema_version": 1,
+            "schema_version": 2,
             "protocol": PROTOCOL,
+            "admission_protocol_sha256": admission_tiers_v2.load_protocol()[1],
             "queue_path": str(queue_path),
             "queue_sha256": queue_hash,
             "queue_row_count": len(rows),
@@ -1142,49 +1253,59 @@ def summarize(results: list[dict[str, Any]], frozen_rows: list[dict[str, Any]]) 
     for row in results:
         status = row.get("status", "pending")
         counts[status] = counts.get(status, 0) + 1
-    eligible = sum(row.get("status") in ("awaiting_human_review", "technical_rejection") for row in results)
-    passes = sum(row.get("status") == "awaiting_human_review" and row.get("technical_admission", {}).get("technical_admitted") is True for row in results)
     source_flags: dict[str, int] = {}
     for row in results:
         for flag in (row.get("semantic_applicability") or {}).get("applicability_flags", []):
             source_flags[flag] = source_flags.get(flag, 0) + 1
-    arms = {}
+    by_index = {int(r.get("queue_index", -1)): r for r in results}
+    deferred = ("transient_error", "deferred_independence", "deferred_source_integrity", "deferred_context_mismatch", "deferred_integrity")
+    arms: dict[str, dict[str, Any]] = {}
     for index, frozen in enumerate(frozen_rows):
         arm = str(frozen.get("arm", "unknown"))
-        item = arms.setdefault(arm, {"frozen": 0, "processed": 0, "technical_pass": 0, "technical_rejection": 0, "awaiting_human_review": 0, "transient_or_deferred": 0})
+        item = arms.setdefault(arm, {
+            "frozen": 0, "processed": 0, "gated": 0,
+            "log_replay": {"pass": 0, "review_pending": 0, "fail": 0},
+            "reactive_smart_pass": 0,
+            "awaiting_human_review": 0, "log_replay_rejection": 0,
+            "source_physical_rejection": 0, "physical_reasons": {},
+            "source_geometry_rejection": 0, "transient_or_deferred": 0,
+        })
         item["frozen"] += 1
-        result = next((r for r in results if int(r.get("queue_index", -1)) == index), None)
-        if result:
-            item["processed"] += 1
-            if result.get("technical_admission", {}).get("technical_admitted") is True:
-                item["technical_pass"] += 1
-            if result.get("status") == "technical_rejection":
-                item["technical_rejection"] += 1
-            if result.get("status") == "awaiting_human_review":
-                item["awaiting_human_review"] += 1
-            if result.get("status") in ("transient_error", "deferred_independence", "deferred_source_integrity", "deferred_context_mismatch", "deferred_integrity"):
-                item["transient_or_deferred"] += 1
+        result = by_index.get(index)
+        if not result:
+            continue
+        item["processed"] += 1
+        status = result.get("status")
+        tier = result.get("log_replay_tier")
+        if tier in item["log_replay"]:
+            item["gated"] += 1
+            item["log_replay"][tier] += 1
+            item["reactive_smart_pass"] += result.get("reactive_smart_tier") == "pass"
+        if status in ("awaiting_human_review", "log_replay_rejection", "source_physical_rejection", "source_geometry_rejection"):
+            item[status] += 1
+        if status == "source_physical_rejection":
+            for reason in result.get("reasons", []):
+                item["physical_reasons"][reason] = item["physical_reasons"].get(reason, 0) + 1
+        if status in deferred:
+            item["transient_or_deferred"] += 1
+    gated = sum(a["gated"] for a in arms.values())
+    ok = sum(a["log_replay"]["pass"] + a["log_replay"]["review_pending"] for a in arms.values())
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "protocol": PROTOCOL,
+        "admission_protocol_sha256": admission_tiers_v2.load_protocol()[1],
         "frozen_candidate_count": len(frozen_rows),
         "recorded_result_count": len(results),
         "status_counts": counts,
-        "eligible_technical_denominator": eligible,
-        "technical_pass_count": passes,
-        "technical_pass_fraction_of_eligible": (passes / eligible if eligible else None),
-        "technical_pass_fraction_of_all_frozen_rows": (passes / len(frozen_rows) if frozen_rows else None),
+        "gated_count": gated,
+        "log_replay_pass_or_review_pending": ok,
+        "log_replay_ok_fraction_of_gated": (ok / gated if gated else None),
         "semantic_applicability_flag_counts_annotation_only": dict(sorted(source_flags.items())),
         "arms": arms,
         "alternate_window_count": sum(len(row.get("alternate_source_windows", [])) for row in frozen_rows),
-        "structural_fallback_policy": (
-            "No prespecified alternate windows exist in this frozen batch; source geometry/physical rejections remain labelled, with no post-screen replacement."
-            if not any(row.get("alternate_source_windows") for row in frozen_rows)
-            else "Prespecified alternates are recorded in the frozen batch; this Workstream B runner does not promote alternates into the primary batch."
-        ),
-        "result_scope": "Current frozen batch only; transient/deferred rows remain in the all-frozen denominator and are separately labelled. No historic ledger pooling.",
+        "structural_fallback_policy": "v2 batches have no fallback windows; rejected rows stay labelled and the batch is sized from yield.",
+        "result_scope": "Current queue only; transient/deferred rows remain in the denominator and are separately labelled. Awaiting rows are not admitted until a human accepts them; independence is judged in the v2 ledger.",
     }
-
 
 if __name__ == "__main__":
     main()

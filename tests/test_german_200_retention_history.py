@@ -282,7 +282,7 @@ def test_pending_completion_recovers_append_after_output_finalization(tmp_path, 
     assert "complete" in capsys.readouterr().out
 
 
-def test_native_runner_refuses_to_persist_after_retention_receipt(tmp_path, monkeypatch):
+def test_v2_runner_refuses_v1_retention_queue(tmp_path, monkeypatch):
     queue_path = tmp_path / "queue.json"
     output_root = tmp_path / "output"
     output_root.mkdir()
@@ -293,7 +293,8 @@ def test_native_runner_refuses_to_persist_after_retention_receipt(tmp_path, monk
     monkeypatch.setattr("sys.argv", ["runner", "--queue", str(queue_path), "--output-root", str(output_root),
                                      "--lane-oracle", str(tmp_path / "oracle.json")])
 
-    with pytest.raises(ValueError, match="use the finalizer's read-only resume path"):
+    # The v2 runner refuses every v1 (German-200) queue before touching its namespace.
+    with pytest.raises(ValueError, match="ae314c4"):
         runner.main()
 
 

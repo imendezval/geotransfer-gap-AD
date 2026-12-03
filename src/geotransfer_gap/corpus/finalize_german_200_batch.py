@@ -1,4 +1,11 @@
-"""Classify structured full-gate outcomes and run frozen structural fallbacks."""
+"""Classify structured full-gate outcomes and run frozen structural fallbacks (German-200 v1 only).
+
+Frozen. This finalizer belongs to admission protocol v1 and only makes sense together with
+the v1 runner at commit ``ae314c4``; the runner in this checkout implements protocol v2,
+which classifies every row itself and has no fallbacks. ``main`` therefore refuses to run
+here (v1 is reproduced from that commit). The pure helpers stay importable for audits of
+the frozen v1 history.
+"""
 
 from __future__ import annotations
 
@@ -117,47 +124,11 @@ def structured_stage_failure(result: dict, gate: dict | None) -> list[dict]:
     """Recognize nonzero validation commands that wrote a deterministic fail report."""
     if gate is None:
         return []
+    from geotransfer_gap.corpus.run_german_200_batch import structured_command_failures
+
     root = Path(result.get("root", "/missing"))
-    refresh = gate.get("details", {}).get("refresh_commands", {})
-    matches = []
-    for stage, detail in refresh.items():
-        report_names = {
-            "validate_spawn.py": ("spawn_evaluation_validation.json",),
-            "validate_replay.py": ("replay_validation.json",),
-            "validate_parked.py": ("parked_evaluation_validation.json",),
-            "probe_repeat_reset.py": ("reset_evaluation_probe.json",),
-            "probe_eval_replay.py": ("evaluation_replay_probe.json",),
-            "validate_spawn.py": ("spawn_evaluation_validation.json",),
-        }.get(stage, ())
-        for name in report_names:
-            path = root / "testing" / name
-            if not path.is_file():
-                continue
-            try:
-                report = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            deterministic = report.get("passed") is False
-            if name == "spawn_evaluation_validation.json":
-                deterministic = deterministic or any(
-                    mode.get("birth_passed") is False
-                    for mode in report.get("modes", {}).values()
-                )
-            if name == "replay_validation.json":
-                deterministic = deterministic or bool(report.get("failures"))
-            if name == "parked_evaluation_validation.json":
-                deterministic = deterministic or bool(report.get("exclusion_reasons"))
-            if name == "reset_evaluation_probe.json":
-                deterministic = deterministic or report.get("passed") is False
-            if deterministic:
-                matches.append({
-                    "stage": stage,
-                    "report": str(path.resolve()),
-                    "report_sha256": sha(path),
-                    "detail_excerpt": str(detail)[-1000:],
-                })
-                break
-    return matches
+    matches = structured_command_failures(root, gate.get("details", {}).get("refresh_commands", {}))
+    return [{k: v for k, v in m.items() if k != "command"} for m in matches]
 
 
 def classify_primary(result: dict) -> None:
@@ -912,6 +883,15 @@ def main() -> None:
     parser.add_argument("--queue", type=Path, required=True)
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
+    from geotransfer_gap.corpus import run_german_200_batch as current_runner
+
+    # v1 finalization mixed with the v2 runner (v2 owners, v2 process_row for fallbacks)
+    # would silently change frozen conventions, so it is refused in this checkout.
+    raise SystemExit(
+        "finalize_german_200_batch is the frozen German-200 v1 finalizer. "
+        f"{current_runner.V1_REFUSAL} v2 batches need no finalizer: run_german_200_batch.py "
+        "classifies each row from the v2 gate."
+    )
     queue_path = args.queue.resolve()
     queue = json.loads(queue_path.read_text())
     from geotransfer_gap.corpus import run_german_200_batch as runner
