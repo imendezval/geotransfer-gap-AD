@@ -156,7 +156,7 @@ def assert_ledger(rows: Sequence[Mapping]) -> None:
                 raise AssertionError(f"{r['scene_id']}: counted without independence >= L1")
         elif r["v2_status"] == "counted":
             raise AssertionError(f"{r['scene_id']}: status counted but counted flag false")
-        if r["dataset"] != "inD" and (r["counted"] or r["v2_status"] != "not_run"):
+        if r["dataset"] != "inD" and not r.get("batch_label") and (r["counted"] or r["v2_status"] != "not_run"):
             raise AssertionError(f"{r['scene_id']}: supply row must be not_run and uncounted")
         t = r["tiers"]
         if t["reactive_smart"] == "pass" and t["log_replay"] != "pass":
@@ -252,7 +252,8 @@ def ind_rows(candidates: Sequence[Mapping], baseline_rows: Sequence[Mapping], re
 
 
 def prospective_ind_rows(results: Sequence[Mapping], label: str, ledger_sha256: str) -> list[dict]:
-    """Ledger rows from a v2 batch runner ledger (``run_german_200_batch``), in queue order."""
+    """Ledger rows from a v2 batch runner ledger (``run_german_200_batch`` or ``run_levelx_v2_batch``),
+    in queue order. The dataset and identity namespace come from the frozen row (inD when absent)."""
     out = []
     for r in sorted(results, key=lambda r: int(r["queue_index"])):
         f = r["frozen_row"]
@@ -266,11 +267,13 @@ def prospective_ind_rows(results: Sequence[Mapping], label: str, ledger_sha256: 
         failing = ((r.get("admission_v2") or {}).get("failing") or {}).get("log_replay") or []
         actor = f.get("actor")
         row = _common(
-            scene_id=r["candidate_id"], dataset="inD", arm=f["arm"], family=None, recording=int(f["recording"]),
+            scene_id=r["candidate_id"], dataset=f.get("dataset", "inD"), arm=f["arm"], family=f.get("family"),
+            recording=int(f["recording"]),
             location_or_site=f.get("location"), ego_track_id=int(f["ego_track_id"]), first_frame=int(f["first_frame"]),
             last_frame=int(f["last_frame"]), interaction_actor_ids=[] if actor is None else [int(actor)],
             moving_track_ids=[int(t) for t in f.get("moving_track_ids", [])], identity_sha256=f["source_window_identity_sha256"],
-            identity_namespace="ind_german_200_v1:source_window_identity_sha256", retrospective=False,
+            identity_namespace=f.get("identity_namespace", "ind_german_200_v1:source_window_identity_sha256"),
+            retrospective=False,
             tiers={"log_replay": log_tier, "reactive_smart": react_tier},
             physical_v2_status=physical_status,
             physical_blocking_reasons=list(r.get("reasons") or []) if status == "source_physical_rejection" else [],
@@ -370,3 +373,29 @@ def evaluate_queries(queries: Mapping[str, str], namespace: dict) -> dict:
         N[name] = value
         out[name] = {"query": query, "value": value}
     return out
+
+
+def apply_levelx_prospective(rows: list[dict], prospective: Sequence[dict], reviews: Mapping[str, Mapping]) -> None:
+    """Put v2 LevelX batch rows into ``rows`` (in place): a row with the scene_id of a supply row
+    replaces it at its position, others are appended; then statuses and independence (L1, per
+    dataset, over the prospective LevelX rows in that order) are settled for those rows only."""
+    position = {r["scene_id"]: i for i, r in enumerate(rows)}
+    placed = []
+    for p in prospective:
+        p = dict(p)
+        p["human_review"] = dict(reviews[p["scene_id"]]) if p["scene_id"] in reviews else None
+        if p["scene_id"] in position:
+            old = rows[position[p["scene_id"]]]
+            if old.get("batch_label"):
+                raise ValueError(f"{p['scene_id']}: two prospective rows for one scene")
+            p["supersedes_supply_row"] = {"identity_sha256": old["identity_sha256"], "supply_role": old.get("supply_role")}
+            p["supply_role"] = old.get("supply_role")
+            rows[position[p["scene_id"]]] = p
+        else:
+            p["supply_role"] = None
+            position[p["scene_id"]] = len(rows)
+            rows.append(p)
+        placed.append(p)
+    for p in placed:
+        p["_tentative"], p["_tentative_reason"] = classify(p)
+    apply_independence(placed)

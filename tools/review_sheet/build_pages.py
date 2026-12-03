@@ -76,7 +76,8 @@ def esc(value: Any) -> str:
 
 
 def scene_name(position: int, row: dict[str, Any]) -> str:
-    return f"{position:02d}_{row['candidate_id']}"
+    # LevelX candidate ids look like "exiD:<sha>"; keep file names and relative URLs colon-free.
+    return f"{position:02d}_{row['candidate_id']}".replace(":", "-")
 
 
 # --------------------------------------------------------------------------- flags
@@ -111,9 +112,10 @@ def source_imputed(meta: dict[str, str] | None) -> bool:
 
 
 def load_scene(row: dict[str, Any]) -> dict[str, Any]:
-    files = sorted((Path(row["output_root"]) / "testing").glob("ind_*.json"))
+    files = [p for prefix in ("ind", "round", "exid")
+             for p in sorted((Path(row["output_root"]) / "testing").glob(f"{prefix}_*.json"))]
     if len(files) != 1:
-        raise FileNotFoundError(f"{row['candidate_id']}: expected one ind_*.json, found {len(files)}")
+        raise FileNotFoundError(f"{row['candidate_id']}: expected one converted scene JSON, found {len(files)}")
     return json.loads(files[0].read_text(encoding="utf-8"))
 
 
@@ -373,7 +375,9 @@ def make_viewer(row: dict[str, Any], output: Path) -> str | None:
 def build(queue_path: Path, pages_dir: Path, data_dir: Path, workers: int, skip_viewers: bool, force: bool) -> int:
     rows = json.loads(queue_path.read_text(encoding="utf-8"))
     names = [scene_name(i, r) for i, r in enumerate(rows, start=1)]
-    meta = SourceMeta(data_dir)
+    levelx = data_dir.parents[1]
+    metas = {"inD": SourceMeta(data_dir), "rounD": SourceMeta(levelx / "round-dataset-v1.1/data"),
+             "exiD": SourceMeta(levelx / "exiD-dataset-v2.1/data")}
     (pages_dir / "viewers").mkdir(parents=True, exist_ok=True)
 
     warnings: list[str] = []
@@ -381,7 +385,7 @@ def build(queue_path: Path, pages_dir: Path, data_dir: Path, workers: int, skip_
     pages: dict[str, str] = {}
     for position, row in enumerate(rows, start=1):
         scene = load_scene(row)
-        actors, warn = describe_actors(row, scene, meta)
+        actors, warn = describe_actors(row, scene, metas[row.get("dataset") or "inD"])
         warnings += warn
         pair_total += len(row["flagged_pairs"])
         imputed_pairs += sum(any(actors[int(t)]["imputed"] for t in p["track_ids"]) for p in row["flagged_pairs"])

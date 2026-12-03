@@ -179,3 +179,22 @@ def test_prospective_rows_from_v2_batch_statuses():
     assert rows[2]["physical_blocking_reasons"] == ["rejected_near_ego"]
     assert "transient_error" in rows[3]["_tentative_reason"]
     assert all(r["retrospective"] is False and r["batch_label"] == "s3" for r in rows)
+
+
+def test_levelx_prospective_rows_replace_supply_rows_in_place():
+    supply = L.round_rows([{"identity_sha256": "s1", "family": "mapped_entry", "recording": 2, "site": 0, "ego_track_id": 70,
+                            "first_frame": 0, "last_frame": 225, "target_track_id": None,
+                            "full_source_context_track_ids": [70]}], [], "ns")
+    result = batch_result("rounD:s1", 0, "awaiting_human_review", "pass", "fail", sha="s1")
+    result["frozen_row"].update(dataset="rounD", arm=None, family="mapped_entry", identity_namespace="ns",
+                                ego_track_id=70, first_frame=0, last_frame=225)
+    pros = L.prospective_ind_rows([result], "s3_round", "sha")
+    extra = batch_result("rounD:s2", 1, "log_replay_rejection", "fail", "fail", sha="s2")
+    extra["frozen_row"].update(dataset="rounD", arm=None)
+    pros += L.prospective_ind_rows([extra], "s3_round", "sha")
+    rows = list(supply)
+    L.apply_levelx_prospective(rows, pros, {})
+    assert [r["scene_id"] for r in rows] == ["rounD:s1", "rounD:s2"]
+    assert rows[0]["v2_status"] == "awaiting_human_review" and rows[0]["supply_role"] == "primary_batch"
+    assert rows[1]["v2_status"] == "rejected_log_replay" and rows[1]["supply_role"] is None
+    L.assert_ledger(rows)

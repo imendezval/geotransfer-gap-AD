@@ -165,10 +165,11 @@ def _batch_rows(ledger_path: Path) -> list[dict[str, Any]]:
         failing = admission["tier_checks"]["reactive_smart"].get("failing", [])
         row = {
             "candidate_id": result["candidate_id"],
+            "dataset": frozen.get("dataset", "inD"),
             "primary_status": "awaiting_human_review",
             "source_window_identity_sha256": frozen.get("source_window_identity_sha256"),
             "arm": frozen.get("arm"),
-            "location": frozen.get("location"),
+            "location": frozen.get("location", frozen.get("site")),
             "recording": frozen.get("recording"),
             "first_frame": frozen.get("first_frame"),
             "last_frame": frozen.get("last_frame"),
@@ -181,6 +182,7 @@ def _batch_rows(ledger_path: Path) -> list[dict[str, Any]]:
             "review_blockers": admission["tier_checks"]["log_replay"].get("failing", []),
         }
         entry = _build_row(row, ped_a=True)
+        entry["dataset"] = row["dataset"]
         out.append(_v2_fields(entry, "v2", tiers, _reason(None, tiers, failing) + f" ({label})"))
     return out
 

@@ -85,6 +85,9 @@ def queries() -> dict:
                                                             "r['v2_status']=='rejected_log_replay' for x in r['log_replay_failing_checks']))")
     for d in ("exiD", "rounD"):
         q[f"status.{d}"] = f"dict(Counter(r['v2_status'] for r in rows if r['dataset']=='{d}'))"
+        q[f"status.{d}.prospective_by_arm"] = (f"{{str(a): dict(Counter(r['v2_status'] for r in rows if r['dataset']=='{d}' "
+                                               f"and r.get('batch_label') and str(r['arm'])==a)) for a in sorted({{str(r['arm']) for r in rows "
+                                               f"if r['dataset']=='{d}' and r.get('batch_label')}})}}")
     q["rows.by_dataset"] = "dict(Counter(r['dataset'] for r in rows))"
     q["independence.counted_corpus_levels"] = "dict(Counter(e['level'] for e in scene_log([r for r in rows if r['counted']])))"
     q["independence.counted_plus_awaiting_levels"] = ("dict(Counter(e['level'] for e in scene_log([r for r in rows if "
@@ -143,7 +146,8 @@ def main(argv=None) -> int:
     root = Path(args.project).resolve()
     out_dir = root / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    batch_paths = args.batch_ledger or sorted((root / "runs" / "ind_v2_batches").glob("*/batch_ledger.json"))
+    batch_paths = args.batch_ledger or (sorted((root / "runs" / "ind_v2_batches").glob("*/batch_ledger.json"))
+                                        + sorted((root / "runs" / "levelx_v2_batches").glob("*/batch_ledger.json")))
 
     docs, shas = {}, {}
     for key, rel in INPUTS.items():
@@ -163,24 +167,25 @@ def main(argv=None) -> int:
         rejudge[c["candidate_id"]] = (json.loads(data), sha256_bytes(data))
     ped_a = {r["candidate_id"]: r for r in docs["ped_a_rows"]}
     identities = {c["candidate_id"]: c["source_window_identity_sha256"] for c in candidates}
-    prospective, batches = [], {}
+    prospective, levelx_prospective, batches = [], [], {}
     for path in batch_paths:
         data = Path(path).read_bytes()
         ledger = json.loads(data)
         rel = str(Path(path).resolve().relative_to(root))
         batches[rel] = {"sha256": sha256_bytes(data), "results": len(ledger["results"]), "protocol": ledger.get("protocol")}
-        if ledger.get("protocol") != "german_ind_batch_admission_v2":
+        if ledger.get("protocol") not in ("german_ind_batch_admission_v2", "levelx_batch_admission_v2"):
             raise SystemExit(f"{rel}: not a v2 batch ledger ({ledger.get('protocol')!r})")
         for row in L.prospective_ind_rows(ledger["results"], Path(path).parent.name, batches[rel]["sha256"]):
             if identities.setdefault(row["scene_id"], row["identity_sha256"]) != row["identity_sha256"]:
                 raise SystemExit(f"{row['scene_id']}: identity differs between inputs")
-            prospective.append(row)
+            (prospective if row["dataset"] == "inD" else levelx_prospective).append(row)
     reviews, ignored, review_files = load_reviews(root, identities)
 
     rows = L.ind_rows(candidates, docs["independence_baseline_rows"]["rows"], rejudge, ped_a, reviews, prospective)
     rows += L.exid_rows(docs["exid_pool"]["rows"])
     rb = docs["round_batches"]
     rows += L.round_rows(rb["primaries"], rb["independent_reserve_order"], rb["selection"]["namespace"])
+    L.apply_levelx_prospective(rows, levelx_prospective, reviews)
     L.assert_ledger(rows)
 
     ledger_path = out_dir / "ledger_v2.jsonl"
