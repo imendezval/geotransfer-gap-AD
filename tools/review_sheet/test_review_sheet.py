@@ -88,7 +88,7 @@ def test_post_writes_complete_record_and_second_post_updates_in_place(running):
     assert (saved["q1_faithful"], saved["q2_task"], saved["q3_overlaps"], saved["note"]) == ("yes", "yes", "yes", "ok")
     assert saved["source_window_identity_sha256"] == "id-cand-flag"
     assert saved["converted_binary_sha256"] == hashlib.sha256(BIN_BYTES).hexdigest()
-    assert saved["sheet_version"] == "review_sheet_v1"
+    assert saved["sheet_version"] == "review_sheet_v2"
     assert saved["decision"] == "accept"
     assert saved["reviewed_utc"].endswith("Z")
 

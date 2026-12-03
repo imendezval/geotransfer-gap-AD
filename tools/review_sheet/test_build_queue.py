@@ -158,9 +158,9 @@ def test_missing_audit_sets_null(tmp_path: Path) -> None:
 def test_output_is_deterministic_and_written_atomically(tmp_path: Path) -> None:
     index, _ = _synthetic(tmp_path)
     out = tmp_path / "review" / "queue.json"
-    build_queue.main(["--index", str(index), "--out", str(out)])
+    build_queue.main(["--sheet", "v1", "--index", str(index), "--out", str(out)])
     first = out.read_bytes()
-    build_queue.main(["--index", str(index), "--out", str(out)])
+    build_queue.main(["--sheet", "v1", "--index", str(index), "--out", str(out)])
     assert out.read_bytes() == first
     assert first.endswith(b"\n")
     assert not [p for p in out.parent.iterdir() if p.suffix == ".tmp"]
@@ -170,5 +170,90 @@ def test_output_is_deterministic_and_written_atomically(tmp_path: Path) -> None:
 def test_index_is_not_modified(tmp_path: Path) -> None:
     index, _ = _synthetic(tmp_path)
     before = index.read_bytes()
-    build_queue.main(["--index", str(index), "--out", str(tmp_path / "q.json")])
+    build_queue.main(["--sheet", "v1", "--index", str(index), "--out", str(tmp_path / "q.json")])
     assert index.read_bytes() == before
+
+
+# --------------------------------------------------------------------------- v2 sheet
+
+
+def _v2_fixture(tmp_path: Path):
+    root = tmp_path / "artifacts"
+    rows = [
+        _row(root, "A-1", "awaiting_human_review", 1, 0),
+        _row(root, "B-2", "review_blocked", 1, 1),
+        _row(root, "C-3", "technical_rejection", 2, 0),
+        _row(root, "D-4", "technical_rejection", 1, 5),
+        _row(root, "E-5", "source_physical_rejection", 1, 6),
+    ]
+    index = _write_index(tmp_path / "index.json", rows)
+    v1_queue = tmp_path / "v1_queue.json"
+    build_queue.write_atomic(v1_queue, build_queue.build_queue(index))
+    build_queue.REPO = tmp_path
+    rejudge = tmp_path / "rejudge.json"
+    rejudge.write_text(json.dumps({"tier_checks": {"reactive_smart": {"failing": ["hybrid_counterfactual"]}}}))
+    ledger_rows = [
+        {"dataset": "inD", "scene_id": "A-1", "v2_status": "awaiting_human_review"},
+        {"dataset": "inD", "scene_id": "C-3", "v2_status": "awaiting_human_review", "rejudge_file": "rejudge.json",
+         "tiers": {"log_replay": "pass", "reactive_smart": "fail"}},
+        {"dataset": "inD", "scene_id": "D-4", "v2_status": "awaiting_human_review", "rejudge_file": "rejudge.json",
+         "tiers": {"log_replay": "review_pending", "reactive_smart": "fail"}},
+        {"dataset": "inD", "scene_id": "E-5", "v2_status": "gate_not_run"},
+    ]
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in ledger_rows))
+    return root, index, v1_queue, ledger
+
+
+def _batch_ledger(tmp_path: Path, root: Path, cids: list[str]) -> Path:
+    results = []
+    for i, cid in enumerate(cids):
+        scene = root / f"v2_{cid}"
+        (scene / "testing").mkdir(parents=True)
+        (scene / "testing/physical_source_audit.json").write_text(json.dumps(_audit({}, {})))
+        (scene / "testing/admission_v2.json").write_text(json.dumps({
+            "tiers": {"log_replay": "review_pending", "reactive_smart": "review_pending"},
+            "tier_checks": {"log_replay": {"failing": ["source_box_overlaps_resolved"]}, "reactive_smart": {"failing": []}},
+        }))
+        results.append({"queue_index": i, "candidate_id": cid, "status": "awaiting_human_review", "root": str(scene),
+                        "frozen_row": {"arm": "Interactive100", "recording": 3, "first_frame": 1, "last_frame": 226,
+                                       "source_window_identity_sha256": f"sha-{cid}"}})
+    results.append({"queue_index": 9, "candidate_id": "X-9", "status": "log_replay_rejection", "root": "/missing"})
+    path = tmp_path / "s3_batch" / "batch_ledger.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"results": results}))
+    return path
+
+
+def test_v2_queue_keeps_v1_positions_and_appends_v2_rows(tmp_path):
+    root, index, v1_queue, ledger = _v2_fixture(tmp_path)
+    queue, skipped = build_queue.build_queue_v2(index, v1_queue, ledger)
+    old = json.loads(v1_queue.read_text())
+    assert [r["candidate_id"] for r in queue[: len(old)]] == [r["candidate_id"] for r in old]
+    assert all(r["admission_protocol"] == "v1" for r in queue[: len(old)])
+    assert [r["candidate_id"] for r in queue[len(old):]] == ["D-4", "C-3"]  # (batch_number, queue_index)
+    assert "review_pending" in queue[-2]["v2_sheet_reason"]
+    assert "hybrid_counterfactual" in queue[-1]["v2_sheet_reason"]
+    assert skipped == []
+
+
+def test_v2_queue_appends_batch_ledger_rows_and_skips_known_ids(tmp_path):
+    root, index, v1_queue, ledger = _v2_fixture(tmp_path)
+    batch = _batch_ledger(tmp_path, root, ["N-1", "A-1"])
+    queue, skipped = build_queue.build_queue_v2(index, v1_queue, ledger, [batch])
+    assert queue[-1]["candidate_id"] == "N-1" and queue[-1]["batch_label"] == "s3_batch"
+    assert queue[-1]["tiers"]["log_replay"] == "review_pending"
+    assert len(skipped) == 1 and "A-1" in skipped[0]
+    assert "X-9" not in {r["candidate_id"] for r in queue}
+
+
+def test_v2_queue_refuses_when_v1_order_changed(tmp_path):
+    root, index, v1_queue, ledger = _v2_fixture(tmp_path)
+    saved = json.loads(v1_queue.read_text())
+    v1_queue.write_text(json.dumps(saved[::-1]))
+    try:
+        build_queue.build_queue_v2(index, v1_queue, ledger)
+    except ValueError as error:
+        assert "scene numbers would move" in str(error)
+    else:
+        raise AssertionError("expected a refusal")

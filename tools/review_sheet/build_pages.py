@@ -17,6 +17,7 @@ import csv
 import html
 import json
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -185,6 +186,8 @@ def flags_html(row: dict[str, Any], actors: dict[int, dict]) -> str:
         context = []
         if pair.get("both_stationary_expert"):
             context.append("both stationary in expert")
+        if pair.get("ped_a_class"):
+            context.append(f"v2 pedestrian rule: {pair['ped_a_class']}")
         if pair.get("source_max_speeds_mps"):
             context.append("max speed " + " / ".join(f"{v:.1f}" for v in pair["source_max_speeds_mps"]) + " m/s")
         lines.append(
@@ -260,6 +263,13 @@ fetch('/api/review/'+encodeURIComponent(CFG.cid)).then(r=>r.json()).then(j=>{
 """
 
 
+def _v2_line(row: dict[str, Any]) -> str:
+    reason = row.get("v2_sheet_reason")
+    if not reason or row.get("admission_protocol") != "v2":
+        return ""
+    return f'<br><b>Why this scene is on the sheet (admission v2):</b> {esc(reason)}'
+
+
 def scene_page(row: dict[str, Any], position: int, total: int, actors: dict[int, dict], names: list[str]) -> str:
     has_flags = bool(row["flagged_pairs"])
     prev_link = f'<a href="scene_{names[position - 2]}.html">&larr; previous</a>' if position > 1 else ""
@@ -282,7 +292,7 @@ def scene_page(row: dict[str, Any], position: int, total: int, actors: dict[int,
 <div class="card"><h1>Scene {position:02d}: {esc(row['candidate_id'])}</h1>
 <p>Status <b>{esc(row['primary_status'])}</b> &middot; arm <b>{esc(row['arm'])}</b> &middot;
 location {esc(row['location'])}, recording {esc(row['recording'])}, source frames {row['first_frame']}&ndash;{row['last_frame']}
-&middot; batch {esc(row['batch_label'])}<br><span class="muted">review blockers: {esc(blockers)}</span></p></div>
+&middot; batch {esc(row['batch_label'])}<br><span class="muted">review blockers: {esc(blockers)}</span>{_v2_line(row)}</p></div>
 <div class="card"><h2>Flagged overlaps ({len(row['flagged_pairs'])})</h2>
 <p class="muted">Pair ids are source track ids. "Jump" moves the player below to that 10 Hz step.</p>
 {flags_html(row, actors)}</div>
@@ -317,7 +327,7 @@ def index_page(rows: list[dict[str, Any]], names: list[str]) -> str:
     for i, (row, name) in enumerate(zip(rows, names), start=1):
         body.append(
             f'<tr><td>{i}</td><td><a href="scene_{esc(name)}.html">{esc(row["candidate_id"])}</a></td>'
-            f"<td>{esc(row['primary_status'])}</td><td>{esc(row['arm'])}</td>"
+            f"<td>{esc(row['primary_status'])}</td><td>{esc(row.get('admission_protocol') or 'v1')}</td><td>{esc(row['arm'])}</td>"
             f"<td>loc {esc(row['location'])} / rec {esc(row['recording'])}</td>"
             f"<td>{len(row['flagged_pairs'])}</td><td data-cid=\"{esc(row['candidate_id'])}\"></td></tr>"
         )
@@ -326,7 +336,7 @@ def index_page(rows: list[dict[str, Any]], names: list[str]) -> str:
 <title>inD review sheet</title><style>{CSS}</style></head><body><main>
 <h1>inD human review: {len(rows)} scenes &middot; <span id="progress">...</span></h1>
 <p class="muted">Done = decision accept or reject. Answers save automatically on every click.</p>
-<div class="card"><table><thead><tr><th>#</th><th>Scene</th><th>Status</th><th>Arm</th><th>Location / recording</th>
+<div class="card"><table><thead><tr><th>#</th><th>Scene</th><th>Status</th><th>Rule</th><th>Arm</th><th>Location / recording</th>
 <th>Flags</th><th>Decision</th></tr></thead><tbody>{''.join(body)}</tbody></table></div>
 </main><script>{INDEX_JS}</script></body></html>
 """
@@ -379,6 +389,14 @@ def build(queue_path: Path, pages_dir: Path, data_dir: Path, workers: int, skip_
     pages["index.html"] = index_page(rows, names)
 
     failures: list[str] = []
+    copied = 0
+    for name in names:
+        target, old = pages_dir / "viewers" / f"{name}.html", serve.V1_PAGES / "viewers" / f"{name}.html"
+        if not force and not target.is_file() and old.is_file() and old.resolve() != target.resolve():
+            shutil.copyfile(old, target)
+            copied += 1
+    if copied:
+        print(f"viewers copied from the v1 sheet: {copied}")
     if not skip_viewers:
         todo = [
             (row, pages_dir / "viewers" / f"{name}.html")

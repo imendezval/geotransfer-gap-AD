@@ -26,13 +26,14 @@ from typing import Any
 
 DEFAULT_PROJECT = "/home/inigo/data/git/repo/student-project/geotransfer-gap-AD"
 REPO = Path(os.environ.get("GEOTRANSFER_PROJECT", DEFAULT_PROJECT))
-DEFAULT_QUEUE = REPO / "runs/session_1/review_v1/queue.json"
-DEFAULT_PAGES = REPO / "runs/session_1/review_v1/pages"
+DEFAULT_QUEUE = REPO / "runs/session_3/review_v2/queue.json"
+DEFAULT_PAGES = REPO / "runs/session_3/review_v2/pages"
+V1_PAGES = REPO / "runs/session_1/review_v1/pages"
 DEFAULT_REVIEWS = REPO / "configs/reviews_human_v1"
 
 SCHEMA = "human_review_v1"
 REVIEWER = "Iñigo (human)"
-SHEET_VERSION = "review_sheet_v1"
+SHEET_VERSION = "review_sheet_v2"
 BINARY_NAME = "map_000000.bin"
 MAX_BODY = 64 * 1024
 MAX_NOTE = 10_000
