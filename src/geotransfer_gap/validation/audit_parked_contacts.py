@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+from geotransfer_gap.scene_source import scene_glob
 
 
 def segment_hits_box(a, b, center, heading, length, width):
@@ -36,7 +37,7 @@ def segment_hits_box(a, b, center, heading, length, width):
 
 def audit(root, lost_ids):
     testing = root / "testing"
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(testing)).read_text())
     roads = [r for r in scene["roads"] if r["type"] == "road_edge"]
     rows = []
     for obj in scene["objects"]:

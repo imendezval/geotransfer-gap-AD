@@ -15,11 +15,12 @@ import json
 import math
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def audit(root):
     t = root / "testing"
-    scene_path = next(t.glob("ind_*.json"))
+    scene_path = next(scene_glob(t))
     scene = json.loads(scene_path.read_text())
     ego = scene["objects"][0]
     validation = json.loads((t / "validation.json").read_text())

@@ -10,6 +10,8 @@ import hashlib
 import json
 import subprocess
 from pathlib import Path
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def build(root, traffic_mode):
@@ -17,12 +19,12 @@ def build(root, traffic_mode):
     testing = root / "testing"
     validation = json.loads((testing / "validation.json").read_text())
     recording = int(validation["recording"])
-    source = settings().source / "data"
+    source = scene_source.source_data_dir(validation)
     recording_meta = source / f"{recording:02d}_recordingMeta.csv"
     with recording_meta.open() as f:
         meta = next(csv.DictReader(f))
-    osm, xodr = map_geometry.map_paths(meta, recording)
-    scene_files = list(testing.glob("ind_*.json"))
+    osm, xodr = scene_source.map_paths(validation, meta)
+    scene_files = list(scene_glob(testing))
     if len(scene_files) != 1:
         raise ValueError(f"Expected one scene JSON, found {len(scene_files)}")
     scene = json.loads(scene_files[0].read_text())
@@ -116,7 +118,7 @@ def build(root, traffic_mode):
         "behavior_bench_dirty": dirty,
         "runtime_source_sha256": runtime["runtime_source_sha256"],
         "files": {
-            name: {"path": str(path), "reference": reference(path), "sha256": sha(path)}
+            name: {"path": str(path), "reference": scene_source.reference(path), "sha256": sha(path)}
             for name, path in paths.items()
         },
     }

@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 from geotransfer_gap.maps.audit_scene import inside, alignment
 from geotransfer_gap.maps.audit_rule_applicability import polygon_of
+from geotransfer_gap.scene_source import scene_glob
 
 
 def heuristic_flags(rule_audit):
@@ -36,7 +37,7 @@ def heuristic_flags(rule_audit):
 
 def audit(root, actor_ids):
     t = root / "testing"
-    scene_path = next(t.glob("ind_*.json"))
+    scene_path = next(scene_glob(t))
     scene = json.loads(scene_path.read_text())
     v = json.loads((t / "validation.json").read_text())
     recording = v["recording"]

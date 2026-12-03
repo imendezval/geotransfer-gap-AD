@@ -13,6 +13,8 @@ import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from geotransfer_gap.maps.source_lane_changes import edges as legal_lane_changes
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def inside(point, polygon):
@@ -44,12 +46,12 @@ def alignment(point, heading, coords):
 
 
 def audit(root):
-    scene = json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(root / "testing")).read_text())
     validation = json.loads((root / "testing/validation.json").read_text())
     recording = validation["recording"]
-    with (settings().source / f"data/{recording:02d}_recordingMeta.csv").open() as f:
-        meta = next(csv.DictReader(f))
-    osm_path, _ = map_geometry.map_paths(meta, recording)
+    meta = scene_source.recording_meta(validation)
+    osm_path, _ = scene_source.map_paths(validation, meta)
+    lane_subtypes = scene_source.road_subtypes(validation)
     osm = ET.parse(osm_path).getroot()
     projected = map_geometry.project_nodes(
         osm, float(meta["xUtmOrigin"]), float(meta["yUtmOrigin"])
@@ -61,10 +63,7 @@ def audit(root):
     bounds = {}
     for rel in osm.findall("relation"):
         tags = {t.get("k"): t.get("v") for t in rel.findall("tag")}
-        if tags.get("type") != "lanelet" or tags.get("subtype") not in (
-            "road",
-            "bus_lane",
-        ):
+        if tags.get("type") != "lanelet" or tags.get("subtype") not in lane_subtypes:
             continue
         refs = {
             m.get("role"): int(m.get("ref"))
@@ -195,8 +194,8 @@ def audit(root):
     out["occupied_start_to_occupied_goal_reachable_following_only"] = out[
         "occupied_start_to_occupied_goal_reachable"
     ]
-    _, native_lanes = map_geometry.make_roads(meta, recording)
-    changes = legal_lane_changes(native_lanes, osm_path)
+    _, native_lanes = scene_source.make_roads(validation, meta)
+    changes = legal_lane_changes(native_lanes, osm_path, scene_source.lane_change_subtypes(validation))
     route_graph = {lane: set(targets) for lane, targets in graph.items()}
     for change in changes:
         route_graph[change["source"]].add(change["target"])

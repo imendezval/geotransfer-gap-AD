@@ -5,10 +5,11 @@ import argparse
 import json
 import math
 from pathlib import Path
+from geotransfer_gap.scene_source import scene_glob
 
 
 def read(root):
-    return json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    return json.loads(next(scene_glob(root / "testing")).read_text())
 
 
 def audit(cropped, full):

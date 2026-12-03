@@ -17,11 +17,12 @@ import xml.etree.ElementTree as ET
 import numpy as np
 from matplotlib.path import Path as PolygonPath
 from geotransfer_gap.maps import source_lane_changes
+from geotransfer_gap.scene_source import scene_glob
 
 
 def audit(root, allow_lane_changes=True):
     t = root / "testing"
-    scene_path = next(t.glob("ind_*.json"))
+    scene_path = next(scene_glob(t))
     ego = json.loads(scene_path.read_text())["objects"][0]
     validation = json.loads((t / "validation.json").read_text())
     recording = int(validation["recording"])

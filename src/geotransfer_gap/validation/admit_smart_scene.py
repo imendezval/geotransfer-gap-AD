@@ -35,6 +35,7 @@ from geotransfer_gap.maps.audit_directed_rule_scope import audit as directed_rul
 from geotransfer_gap.maps.audit_source_route_sequence import (
     audit as source_route_sequence,
 )
+from geotransfer_gap.scene_source import scene_glob
 
 HERE = PROJECT_ROOT
 
@@ -446,7 +447,7 @@ def main():
     if review.get("interaction_opportunity") and any(
         ("crossing" in t for t in review.get("eligible_interaction_types", []))
     ):
-        scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+        scene = json.loads(next(scene_glob(testing)).read_text())
         ego = copy.copy(scene["objects"][0])
         goal = ego["goalPosition"]
         end = next(
@@ -489,7 +490,7 @@ def main():
             for t in review.get("eligible_interaction_types", [])
         )
     ):
-        scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+        scene = json.loads(next(scene_glob(testing)).read_text())
         ego = scene["objects"][0]
         objects = {o["id"]: o for o in scene["objects"]}
         goal = ego["goalPosition"]
@@ -656,7 +657,7 @@ def main():
         ),
     )
     context_failures = []
-    source_scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    source_scene = json.loads(next(scene_glob(testing)).read_text())
     source_ego = source_scene["objects"][0]
     source_objects = {o["id"]: o for o in source_scene["objects"]}
     goal = source_ego["goalPosition"]

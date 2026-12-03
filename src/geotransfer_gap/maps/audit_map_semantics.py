@@ -12,6 +12,8 @@ import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from geotransfer_gap.maps.audit_scene import inside
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def tags(element):
@@ -20,13 +22,12 @@ def tags(element):
 
 def audit(root):
     outdir = root / "testing"
-    scene = json.loads(next(outdir.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(outdir)).read_text())
     validation = json.loads((outdir / "validation.json").read_text())
     geometric = json.loads((outdir / "map_audit.json").read_text())
     recording = validation["recording"]
-    with (settings().source / f"data/{recording:02d}_recordingMeta.csv").open() as f:
-        meta = next(csv.DictReader(f))
-    osm_path, odr_path = map_geometry.map_paths(meta, recording)
+    meta = scene_source.recording_meta(validation)
+    osm_path, odr_path = scene_source.map_paths(validation, meta)
     osm, odr = (ET.parse(osm_path).getroot(), ET.parse(odr_path).getroot())
     nodes = map_geometry.project_nodes(
         osm, float(meta["xUtmOrigin"]), float(meta["yUtmOrigin"])

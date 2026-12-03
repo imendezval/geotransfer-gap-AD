@@ -8,6 +8,7 @@ import math
 import sys
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -57,7 +58,7 @@ def main():
         ini_path.write_text(
             ini_text.replace("termination_mode = 1 #", "termination_mode = 0 #")
         )
-    scene = json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(root / "testing")).read_text())
     parked = {i: obj for i, obj in enumerate(scene["objects"]) if obj["mark_as_expert"]}
     env = Drive(
         data_root=str(alias),

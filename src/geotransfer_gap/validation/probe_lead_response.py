@@ -11,6 +11,7 @@ import math
 import sys
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
     from pufferlib.ocean.drive.drive import Drive
     from pufferlib.ocean.drive import binding
 
-    scene = json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(root / "testing")).read_text())
     target_idx = next(
         (i for i, obj in enumerate(scene["objects"]) if obj["id"] == args.track_id)
     )

@@ -15,6 +15,8 @@ from pathlib import Path
 from geotransfer_gap.maps.audit_scene import inside
 from geotransfer_gap.validation.audit_physical_source import corners
 from geotransfer_gap.validation.audit_parked_contacts import segment_hits_box
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def tags(node):
@@ -204,15 +206,15 @@ def moving_actor_proximity(ego, obj):
 
 def audit(root):
     testing = root / "testing"
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(testing)).read_text())
     validation = json.loads((testing / "validation.json").read_text())
     geometry = json.loads((testing / "map_audit.json").read_text())
     semantics = json.loads((testing / "map_semantics_audit.json").read_text())
     recording = int(validation["recording"])
-    source = settings().source / "data"
+    source = scene_source.source_data_dir(validation)
     with (source / f"{recording:02d}_recordingMeta.csv").open() as f:
         meta = next(csv.DictReader(f))
-    osm_path, xodr_path = map_geometry.map_paths(meta, recording)
+    osm_path, xodr_path = scene_source.map_paths(validation, meta)
     osm = ET.parse(osm_path).getroot()
     projected = map_geometry.project_nodes(
         osm, float(meta["xUtmOrigin"]), float(meta["yUtmOrigin"])

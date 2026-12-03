@@ -15,6 +15,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
 from geotransfer_gap.validation.audit_physical_source import corners
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def main():
@@ -27,12 +29,12 @@ def main():
     testing = root / "testing"
     validation = json.loads((testing / "validation.json").read_text())
     recording = int(validation["recording"])
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
-    source = settings().source / "data"
+    scene = json.loads(next(scene_glob(testing)).read_text())
+    source = scene_source.source_data_dir(validation)
     meta_path = source / f"{recording:02d}_recordingMeta.csv"
     image_path = source / f"{recording:02d}_background.png"
     meta = next(csv.DictReader(meta_path.open()))
-    scale = map_geometry.background_pixel_scale(meta)
+    scale = scene_source.background_pixel_scale(validation, meta)
     rgb = np.asarray(Image.open(image_path).convert("RGB"))
     ego = scene["objects"][0]
     ox = oy = 0.0

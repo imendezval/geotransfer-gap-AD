@@ -19,11 +19,12 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon
 from PIL import Image
 from geotransfer_gap.validation.audit_physical_source import corners
+from geotransfer_gap.scene_source import scene_glob
 
 
 def scene(root):
     testing = root / "testing"
-    return json.loads(next(testing.glob("ind_*.json")).read_text())
+    return json.loads(next(scene_glob(testing)).read_text())
 
 
 def registration(root):

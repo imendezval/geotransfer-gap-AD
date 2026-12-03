@@ -13,6 +13,7 @@ import math
 from pathlib import Path
 from geotransfer_gap.validation.audit_physical_source import corners
 from geotransfer_gap.maps.audit_rule_applicability import box_distance
+from geotransfer_gap.scene_source import scene_glob
 
 
 def source_evidence_digest(report):
@@ -70,7 +71,7 @@ def observed_speed(rows, step, actor_type):
 
 def audit(root, traffic_mode="idm"):
     testing = root / "testing"
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(testing)).read_text())
     rules_path = testing / "rule_applicability_audit.json"
     if traffic_mode not in ("idm", "hybrid_startup"):
         raise ValueError(f"Unsupported interaction traffic mode: {traffic_mode}")

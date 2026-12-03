@@ -14,11 +14,12 @@ import hashlib
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from geotransfer_gap.validation.audit_physical_source import corners
+from geotransfer_gap.scene_source import scene_glob
 
 
 def stop_scope(root):
     t = root / "testing"
-    scene_path = next(t.glob("ind_*.json"))
+    scene_path = next(scene_glob(t))
     scene = json.loads(scene_path.read_text())
     ego = scene["objects"][0]
     audit = json.loads((t / "rule_applicability_audit.json").read_text())

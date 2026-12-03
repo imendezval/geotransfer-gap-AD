@@ -24,6 +24,7 @@ from geotransfer_gap.artifacts import (
     sha256,
 )
 from geotransfer_gap.config import settings
+from geotransfer_gap.scene_source import scene_glob
 
 
 _SURFACE_SUBTYPES = {"road", "bus_lane", "walkway", "crosswalk"}
@@ -456,7 +457,7 @@ def build_task_context(scene_root: Path | None, expected_binary_sha256: str,
             or validation.get("ego_track") != expected_ego_source_id):
         return TaskContext("invalid", "Scene validation identity differs from its binary or manifest",
                            scene_id=scene_id)
-    scene_files = sorted(testing.glob("ind_*.json"))
+    scene_files = sorted(scene_glob(testing))
     if len(scene_files) != 1:
         status = "unavailable" if not scene_files else "invalid"
         return TaskContext(status, "Scene must have exactly one converted source-trajectory JSON",

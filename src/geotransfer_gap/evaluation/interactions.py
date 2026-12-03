@@ -18,6 +18,7 @@ from geotransfer_gap.evaluation.contracts import (
     CriterionOutcome,
     MetricResult,
 )
+from geotransfer_gap.scene_source import scene_glob
 
 
 _FAMILIES = {"longitudinal_following", "pedestrian_crossing", "cyclist_crossing"}
@@ -165,7 +166,7 @@ def build_interaction_context(scene_root, task_context, report, ego_source_id=No
     root = Path(scene_root).expanduser().resolve()
     testing = root / "testing"
     binary = testing / "map_000000.bin"
-    scene_files = sorted(testing.glob("ind_*.json"))
+    scene_files = sorted(scene_glob(testing))
     if not binary.is_file() or len(scene_files) != 1:
         return InteractionContext("unavailable", "Source interaction inputs are absent or ambiguous",
                                   scene_id=task_context.scene_id, source_root=root)

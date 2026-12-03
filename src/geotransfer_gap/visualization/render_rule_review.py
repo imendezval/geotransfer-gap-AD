@@ -15,18 +15,20 @@ from matplotlib.patches import Polygon
 from PIL import Image
 from geotransfer_gap.validation.audit_physical_source import corners
 from geotransfer_gap.maps.audit_rule_applicability import tags, polygon_of
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def render(root, steps):
     testing = root / "testing"
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(testing)).read_text())
     validation = json.loads((testing / "validation.json").read_text())
     audit = json.loads((testing / "rule_applicability_audit.json").read_text())
     registration = json.loads((testing / "source_image_registration.json").read_text())
     recording = validation["recording"]
-    source = settings().source / "data"
+    source = scene_source.source_data_dir(validation)
     meta = next(csv.DictReader((source / f"{recording:02d}_recordingMeta.csv").open()))
-    osm_path, _ = map_geometry.map_paths(meta, recording)
+    osm_path, _ = scene_source.map_paths(validation, meta)
     osm = ET.parse(osm_path).getroot()
     nodes = map_geometry.project_nodes(
         osm, float(meta["xUtmOrigin"]), float(meta["yUtmOrigin"])

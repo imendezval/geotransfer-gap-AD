@@ -21,6 +21,8 @@ from geotransfer_gap.artifacts import (
     read_manifest,
 )
 from geotransfer_gap.runtime.trace_io import iter_frames, read_playback
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def source_frames(root):
@@ -28,13 +30,13 @@ def source_frames(root):
     import numpy as np
 
     t = root / "testing"
-    scene_file = next(t.glob("ind_*.json"), None)
+    scene_file = next(scene_glob(t), None)
     if scene_file is None:
         raise FileNotFoundError("Authoritative source scene JSON unavailable")
     scene = read_json(scene_file)
     validation = read_json(t / "validation.json")
     tracks = {int(o["id"]): [] for o in scene["objects"]}
-    path = settings().source / f"data/{validation['recording']:02d}_tracks.csv"
+    path = scene_source.source_data_dir(validation) / f"{validation['recording']:02d}_tracks.csv"
     with path.open() as stream:
         for row in csv.DictReader(stream):
             if int(row["trackId"]) in tracks:
@@ -503,7 +505,7 @@ def _scene_payload(root, digest, runs):
         registration_path = t / "source_image_registration.json"
         if registration_path.is_file():
             v = read_json(t / "validation.json")
-            image_path = settings().source / f"data/{v['recording']:02d}_background.png"
+            image_path = scene_source.source_data_dir(v) / f"{v['recording']:02d}_background.png"
             if image_path.is_file():
                 registration = read_json(registration_path)
                 image = "data:image/png;base64," + base64.b64encode(image_path.read_bytes()).decode()

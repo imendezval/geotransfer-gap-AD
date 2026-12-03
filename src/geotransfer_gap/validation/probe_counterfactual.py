@@ -8,6 +8,7 @@ import math
 import sys
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
     from pufferlib.ocean.drive import binding
     from geotransfer_gap.runtime import hybrid_traffic
 
-    scene = json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(root / "testing")).read_text())
     ini = settings().bench / "pufferlib/config/evaluation.ini"
     results = {}
     mode_list = [("expert", 2), ("idm", 1), ("zero_action_dynamics", 0)]

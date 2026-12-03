@@ -9,6 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -17,7 +18,7 @@ def main():
     args = ap.parse_args()
     root = args.root.resolve()
     source = root / "testing"
-    scene = json.loads(next(source.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(source)).read_text())
     ego = scene["objects"][0]["position"][0]
     x, y = (ego["x"], ego["y"])
     features = [

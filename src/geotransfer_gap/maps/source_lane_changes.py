@@ -8,7 +8,8 @@ from geotransfer_gap.config import PROJECT_ROOT, settings, project_path, tool_pa
 import xml.etree.ElementTree as ET
 
 
-def edges(lanes, osm_path):
+def edges(lanes, osm_path, lane_subtypes=("road",)):
+    """``lane_subtypes``: lanelet subtypes eligible on both sides (inD/rounD ``road``, exiD ``highway``)."""
     osm = ET.parse(osm_path).getroot()
     way_tags = {
         int(w.get("id")): {t.get("k"): t.get("v") for t in w.findall("tag")}
@@ -21,7 +22,7 @@ def edges(lanes, osm_path):
     result = []
     for source, lane in lanes.items():
         st = lane_tags[source]
-        if st.get("subtype") != "road" or any(
+        if st.get("subtype") not in lane_subtypes or any(
             (
                 k.startswith("participant:")
                 or k in ("access", "vehicle", "motor_vehicle")
@@ -33,7 +34,7 @@ def edges(lanes, osm_path):
             if source == target:
                 continue
             tt = lane_tags[target]
-            if tt.get("subtype") != "road" or any(
+            if tt.get("subtype") not in lane_subtypes or any(
                 (
                     k.startswith("participant:")
                     or k in ("access", "vehicle", "motor_vehicle")

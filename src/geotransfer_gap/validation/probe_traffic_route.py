@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from geotransfer_gap.runtime import late_spawn_runtime
 from geotransfer_gap.runtime import hybrid_traffic
+from geotransfer_gap.scene_source import scene_glob
 
 HERE = PROJECT_ROOT
 sys.path.insert(0, str(settings().bench))
@@ -22,7 +23,7 @@ def main():
     ap.add_argument("--step", type=int, default=0)
     args = ap.parse_args()
     root = args.root.resolve()
-    scene = json.loads(next((root / "testing").glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(root / "testing")).read_text())
     runtime = late_spawn_runtime.load()
     from pufferlib.ocean.drive.drive import Drive
     from pufferlib.ocean.drive import binding

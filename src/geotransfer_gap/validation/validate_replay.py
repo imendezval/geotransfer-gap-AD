@@ -11,6 +11,7 @@ import json
 import sys
 from pathlib import Path
 import numpy as np
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -44,7 +45,7 @@ def main():
     from pufferlib.ocean.drive.drive import Drive
     from pufferlib.ocean.drive import binding
 
-    json_files = list((scene_root / "testing").glob("ind_*.json"))
+    json_files = list(scene_glob(scene_root / "testing"))
     assert (
         len(json_files) == 1
     ), f"Expected one scene JSON in {scene_root}/testing, found {len(json_files)}"

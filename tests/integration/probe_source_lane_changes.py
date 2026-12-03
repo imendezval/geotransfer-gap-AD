@@ -1,4 +1,4 @@
-"""Independent native Germany/Vehicle check of conservative lateral permissions."""
+"""Independent native Germany/Vehicle check of conservative lateral permissions (inD, rounD and exiD maps)."""
 
 from geotransfer_gap.provenance import converter_fingerprint
 from geotransfer_gap.maps import lanelet as map_geometry
@@ -26,23 +26,48 @@ def reachable(graph, start, goal):
     return goal in seen
 
 
-def main():
-    seen = set()
-    reports = []
-    fixture = None
+def levelx_sites():
+    """(dataset, recording, recording meta, LevelXSource) for one recording per rounD/exiD map site."""
+    from geotransfer_gap.sources.levelx import LevelXSource
+
+    for dataset in ("round", "exid"):
+        source = LevelXSource(dataset, settings().source.parent)
+        seen_sites = set()
+        for meta_path in sorted((source.root / "data").glob("*_recordingMeta.csv")):
+            meta = next(csv.DictReader(meta_path.open()))
+            site = int(meta["locationId"])
+            if site in seen_sites:
+                continue
+            seen_sites.add(site)
+            yield dataset, int(meta["recordingId"]), meta, source
+
+
+def map_inputs():
+    """Every inD map (by recording) then one recording per LevelX site, with lanes and lane-change subtypes."""
     for rec in range(33):
-        recording = rec
         meta = next(
             csv.DictReader(
                 (settings().source / f"data/{rec:02d}_recordingMeta.csv").open()
             )
         )
-        path, _ = map_geometry.map_paths(meta, recording)
+        path, _ = map_geometry.map_paths(meta, rec)
+        yield "ind", meta, path, (lambda m=meta, r=rec: map_geometry.make_roads(m, r)), ("road",)
+    lane_subtypes = {"round": ("road",), "exid": ("highway",)}
+    for dataset, rec, meta, source in levelx_sites():
+        path, _ = source.map_paths(meta, rec)
+        yield dataset, meta, path, (lambda m=meta, r=rec, s=source: s.make_roads(m, r, "all", False)), lane_subtypes[dataset]
+
+
+def main():
+    seen = set()
+    reports = []
+    fixture = None
+    for dataset, meta, path, build_roads, lane_subtypes in map_inputs():
         if path in seen:
             continue
         seen.add(path)
-        roads, lanes = map_geometry.make_roads(meta, recording)
-        candidate = edges(lanes, path)
+        roads, lanes = build_roads()
+        candidate = edges(lanes, path, lane_subtypes)
         native, errors = lanelet2.io.loadRobust(
             str(path), lanelet2.projection.UtmProjector(lanelet2.io.Origin(50.0, 6.0))
         )
@@ -71,6 +96,8 @@ def main():
             if not rules.canChangeLane(native.laneletLayer[s], native.laneletLayer[t])
         ]
         report = {
+            "dataset": dataset,
+            "lane_change_subtypes": list(lane_subtypes),
             "map": str(path),
             "source_sha256": sha(path),
             "encoded_edges": candidate,
@@ -80,7 +107,7 @@ def main():
             "conservative_omissions": sorted(expected - encoded),
         }
         reports.append(report)
-        if int(meta["locationId"]) == 4:
+        if dataset == "ind" and int(meta["locationId"]) == 4:
             graph = {
                 r["id"]: set(r["exit_lanes"]) for r in roads if r["type"] == "lane"
             }

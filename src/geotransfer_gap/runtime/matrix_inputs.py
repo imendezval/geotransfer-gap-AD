@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from geotransfer_gap.artifacts import read_json, reference, sha256
 from geotransfer_gap.config import ensure_bench, settings
 from geotransfer_gap.runtime.startup_policy import source_hold_policy
+from geotransfer_gap.scene_source import scene_glob
 
 
 US_REFERENCES = {
@@ -53,7 +54,7 @@ def load_binary(root):
 
 
 def load_source_hold(root, binary, steps):
-    sources = sorted((root / "testing").glob("ind_*.json"))
+    sources = sorted(scene_glob(root / "testing"))
     if root.name in US_REFERENCES:
         source, scene = _qualified_womd(root, sources)
     elif len(sources) == 1:

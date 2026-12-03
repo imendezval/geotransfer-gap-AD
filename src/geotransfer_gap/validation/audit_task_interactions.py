@@ -16,6 +16,7 @@ from geotransfer_gap.maps.audit_rule_applicability import (
     box_path_clearance,
     box_distance,
 )
+from geotransfer_gap.scene_source import scene_glob
 
 
 def analyze(scene, actor_ids):
@@ -96,7 +97,7 @@ def main():
     ap.add_argument("--actors", type=int, nargs="+", required=True)
     args = ap.parse_args()
     t = args.root / "testing"
-    path = next(t.glob("ind_*.json"))
+    path = next(scene_glob(t))
     scene = json.loads(path.read_text())
     result = {
         "schema_version": 1,

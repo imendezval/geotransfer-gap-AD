@@ -11,6 +11,8 @@ import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from geotransfer_gap.validation.audit_parked_contacts import segment_hits_box
+from geotransfer_gap.scene_source import scene_glob
+from geotransfer_gap import scene_source
 
 
 def corners(obj, t):
@@ -200,11 +202,10 @@ def physical_v2_report(objects, v1_report, ego_id):
 def audit(root, protocol="v1", v2_output=None):
     testing = root / "testing"
     validation = json.loads((testing / "validation.json").read_text())
-    scene = json.loads(next(testing.glob("ind_*.json")).read_text())
+    scene = json.loads(next(scene_glob(testing)).read_text())
     recording = validation["recording"]
-    with (settings().source / f"data/{recording:02d}_recordingMeta.csv").open() as f:
-        meta = next(csv.DictReader(f))
-    osm_path, _ = map_geometry.map_paths(meta, recording)
+    meta = scene_source.recording_meta(validation)
+    osm_path, _ = scene_source.map_paths(validation, meta)
     osm = ET.parse(osm_path).getroot()
     nodes = map_geometry.project_nodes(
         osm, float(meta["xUtmOrigin"]), float(meta["yUtmOrigin"])

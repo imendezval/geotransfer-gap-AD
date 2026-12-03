@@ -21,6 +21,7 @@ from pathlib import Path
 from geotransfer_gap.validation import scene_contract
 from geotransfer_gap.validation.audit_interaction_fidelity import source_evidence_digest
 from geotransfer_gap.validation import admission_tiers_v2
+from geotransfer_gap.scene_source import scene_glob
 
 
 def main():
@@ -186,7 +187,7 @@ def main():
         check(
             "continuation_goals", validation.get("background_goal_mode") == "continue"
         )
-        scene_files = list(testing.glob("ind_*.json"))
+        scene_files = list(scene_glob(testing))
         if len(scene_files) == 1:
             scene = json.loads(scene_files[0].read_text())
             ego_obj = scene["objects"][0]
